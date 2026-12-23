@@ -4,18 +4,48 @@ from typing import Any
 
 import clickhouse_connect
 import psycopg
+from psycopg_pool import ConnectionPool
 
 from app.config import Settings
 
+# How long a request waits for a pooled connection before it is turned away.
+DECISION_POSTGRES_POOL_TIMEOUT_SECONDS = 10.0
+
+
+def _postgres_connection_options(settings: Settings) -> dict[str, Any]:
+    return {
+        "host": settings.aurora_host,
+        "port": settings.aurora_port,
+        "dbname": settings.aurora_database,
+        "user": settings.aurora_username,
+        "password": settings.aurora_password,
+        "autocommit": False,
+    }
+
 
 def create_postgres_connection(settings: Settings) -> Any:
-    return psycopg.connect(
-        host=settings.aurora_host,
-        port=settings.aurora_port,
-        dbname=settings.aurora_database,
-        user=settings.aurora_username,
-        password=settings.aurora_password,
-        autocommit=False,
+    return psycopg.connect(**_postgres_connection_options(settings))
+
+
+def create_decision_connection_pool(settings: Settings) -> Any:
+    """Build the pool of PostgreSQL connections the Decision endpoints share.
+
+    The pool has a fixed size, so the number of connections these endpoints
+    use does not depend on how many requests arrive. It is returned closed;
+    the application opens it on startup and closes it on shutdown.
+    """
+
+    size = settings.decision_postgres_pool_size
+    return ConnectionPool(
+        kwargs=_postgres_connection_options(settings),
+        min_size=size,
+        max_size=size,
+        timeout=DECISION_POSTGRES_POOL_TIMEOUT_SECONDS,
+        # Replace a connection the server has dropped (restart, failover)
+        # before handing it to a request.
+        check=ConnectionPool.check_connection,
+        name="decision",
+        open=False,
     )
 
 

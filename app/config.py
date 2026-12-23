@@ -23,6 +23,9 @@ GENERATION_RETRY_BACKOFF_SECONDS = (60, 300, 900)
 GENERATION_PROVIDER_TIMEOUT_SECONDS = 30
 GENERATION_DB_OPERATION_TIMEOUT_SECONDS = 5
 GENERATION_SHUTDOWN_GRACE_SECONDS = 20
+# PostgreSQL connections kept open for the Decision endpoints. 0 turns the
+# pool off: each request then opens and closes its own connection.
+DECISION_POSTGRES_POOL_SIZE = 10
 
 
 class SettingsError(RuntimeError):
@@ -72,6 +75,7 @@ class Settings:
     generation_shutdown_grace_seconds: int = GENERATION_SHUTDOWN_GRACE_SECONDS
     segment_performance_model_path: str | None = None
     segment_holdout_randomization_salt: str | None = None
+    decision_postgres_pool_size: int = DECISION_POSTGRES_POOL_SIZE
 
 
 REQUIRED_ENV_NAMES = (
@@ -138,6 +142,12 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
             source,
             "SEGMENT_HOLDOUT_RANDOMIZATION_SALT",
         ),
+        decision_postgres_pool_size=_read_optional_int(
+            source,
+            "LOOPAD_DECISION_POSTGRES_POOL_SIZE",
+            default=DECISION_POSTGRES_POOL_SIZE,
+            minimum=0,
+        ),
     )
     _validate_generation_settings(settings)
     return settings
@@ -166,6 +176,25 @@ def _read_positive_int(source: Mapping[str, str], name: str) -> int:
         raise SettingsError(f"{name} must be a positive integer") from exc
     if value <= 0:
         raise SettingsError(f"{name} must be a positive integer")
+    return value
+
+
+def _read_optional_int(
+    source: Mapping[str, str],
+    name: str,
+    *,
+    default: int,
+    minimum: int,
+) -> int:
+    raw_value = _read_optional(source, name)
+    if raw_value is None:
+        return default
+    try:
+        value = int(raw_value)
+    except ValueError as exc:
+        raise SettingsError(f"{name} must be an integer of at least {minimum}") from exc
+    if value < minimum:
+        raise SettingsError(f"{name} must be an integer of at least {minimum}")
     return value
 
 

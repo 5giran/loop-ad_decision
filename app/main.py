@@ -5,10 +5,14 @@ from typing import Any
 
 from fastapi import Depends
 from fastapi import FastAPI
+from fastapi import Request
+from fastapi.responses import JSONResponse
+from psycopg_pool import PoolTimeout
 
 from app.analysis.router import router as analysis_router
 from app.config import Settings, load_settings
 from app.db import (
+    create_decision_connection_pool,
     create_generation_coordinator_connection,
     create_postgres_connection,
 )
@@ -47,12 +51,27 @@ def create_app(*, settings: Settings | None = None) -> FastAPI:
             )
             app.state.generation_coordinator = coordinator
             coordinator.start()
+        # Tests replace the per-request connection factory, which a pool would bypass.
+        decision_pool = None
+        if (
+            resolved_settings.env != "test"
+            and resolved_settings.decision_postgres_pool_size > 0
+        ):
+            decision_pool = create_decision_connection_pool(resolved_settings)
+            # Does not wait for PostgreSQL: the service still starts when the
+            # database is briefly unreachable, and the pool retries in the
+            # background.
+            decision_pool.open()
+            app.state.decision_postgres_pool = decision_pool
         try:
             yield
         finally:
             if coordinator is not None:
                 coordinator.shutdown()
             app.state.generation_coordinator = None
+            if decision_pool is not None:
+                app.state.decision_postgres_pool = None
+                decision_pool.close()
 
     app = FastAPI(
         title="Loop-Ad Decision API",
@@ -62,10 +81,21 @@ def create_app(*, settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.manual_next_loop_enabled = _manual_next_loop_enabled(settings)
     app.state.generation_coordinator = None
+    app.state.decision_postgres_pool = None
     if settings is not None:
         configure_logging(settings)
 
     app.middleware("http")(request_logging_middleware)
+
+    @app.exception_handler(PoolTimeout)
+    async def connection_pool_exhausted(_request: Request, _exc: PoolTimeout) -> JSONResponse:
+        # Every pooled connection stayed busy for the whole wait. The request
+        # did no work, so it is safe to send again.
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "database connections are busy; retry shortly"},
+            headers={"Retry-After": "1"},
+        )
 
     @app.get("/health", tags=["system"])
     def health() -> dict[str, str]:
