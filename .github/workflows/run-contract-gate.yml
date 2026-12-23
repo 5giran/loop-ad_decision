@@ -2,7 +2,7 @@ name: Run Contract Gate
 
 on:
   pull_request:
-    branches: [integration/run-contract-gate, dev]
+    branches: [integration/run-contract-gate, dev, main]
   workflow_dispatch:
 
 permissions:

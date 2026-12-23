@@ -12,6 +12,8 @@ permissions:
 
 jobs:
   deploy:
+    # Deploys the team's dev environment. Forks have no AWS role, so skip there.
+    if: github.repository == 'krafton-jungle-project-4team/loop-ad_decision'
     uses: krafton-jungle-project-4team/loop-ad_infra/.github/workflows/ecs-deploy.yml@main
     with:
       environment: dev
