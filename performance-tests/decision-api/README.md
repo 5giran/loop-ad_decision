@@ -1,0 +1,62 @@
+# Decision API 부하 실험
+
+Decision API가 부하를 받을 때 어떻게 동작하는지 로컬에서 재현하고, 수정 전후를 같은 조건으로 비교한 실험 모음이다. 디렉터리 구조는 `performance-tests/ann-search/`와 같다.
+
+| 경로 | 내용 |
+| --- | --- |
+| `k6/` | 부하 시나리오 |
+| `compose.perf.yml` | 데모 스택(`compose.demo.yml`) 위에 덧씌우는 실험용 설정 |
+| `tools/run_*.py` | 실험 실행. 원본은 저장소 최상위의 `artifacts/decision-api/`에 쌓인다(커밋하지 않음) |
+| `tools/analyze_*.py` | 원본을 `evidence/`의 CSV·SVG·`summary.json`으로 바꾼다 |
+| `tools/validate_evidence.py` | 커밋된 증거가 서로 맞는지 다시 계산해 확인한다 |
+| `evidence/` | 커밋하는 결과. [형식 설명](evidence/README.md) |
+| `artifacts/` | 커밋하지 않는 원본의 [경계 설명](artifacts/README.md) |
+
+## 실험 목록
+
+| 실험 | 질문 | 결과 |
+| --- | --- | --- |
+| [1. 이벤트 루프 블로킹](evidence/experiments/event-loop-blocking-v1/report.md) | 긴 배치 하나가 도는 동안 `/health`가 응답하는가 | `passed`. 배치 중 `/health` 최대 지연이 수정 전 105.1초(5회 중앙값)에서 수정 후 66.4ms로 줄었다. 배치 소요 시간은 그대로다(108.7초 → 107.9초) |
+
+## 공통 측정 방법
+
+- **실행마다 새 스택.** 매 실행은 컨테이너와 볼륨을 새로 만들고 끝나면 지운다. 앞 실행의 데이터나 캐시가 다음 실행에 남지 않는다.
+- **커밋 단위 비교.** API 이미지는 작업 디렉터리가 아니라 지정한 커밋의 트리(`git archive`)로 빌드한다. 수정 전후 변형은 커밋 해시로 구분하고, 반복마다 두 변형을 번갈아 실행한다.
+- **API 자원 제한.** API 컨테이너는 팀 dev 환경의 Fargate 태스크와 같은 1 vCPU, 2048 MiB로 제한한다. PostgreSQL과 ClickHouse는 기본 설정이다.
+- **부하 도구.** k6(이미지 digest 고정)를 compose 네트워크 안에서 실행한다. 호스트 포트를 열지 않는다.
+- **기준 먼저.** 가설, 판정 기준, 실행을 무효로 하는 규칙은 측정을 시작하기 전에 보고서에 써서 커밋한다. 검증기에도 같은 기준이 들어 있다.
+- **반복.** 변형마다 유효한 실행 5회. 중앙값과 최소·최대를 함께 적는다.
+- **주장 범위.** 한 대의 로컬 머신에서 한 수정 전후 비교다. 절대 시간은 운영 환경의 수치가 아니다.
+
+## 큰 고객군을 만드는 방법
+
+실험은 `scripts/demo/seed.py --fast-load`로 합성 고객군을 만든다. 계약 스키마의 지연 트리거 하나가 고객군 멤버 행마다 스냅샷 전체를 다시 세기 때문에, 이 옵션 없이는 seed의 COMMIT 시간이 사용자 수의 제곱에 가깝게 늘어난다. 옵션의 동작과 범위는 [docs/local-demo.md](../../docs/local-demo.md)에 적었다.
+
+## 검증
+
+```bash
+# 커밋된 증거가 서로 맞는지 확인
+python performance-tests/decision-api/tools/validate_evidence.py
+
+# 원본이 로컬에 있으면 크기와 해시까지 대조
+python performance-tests/decision-api/tools/validate_evidence.py --verify-local-artifacts
+
+# 분석 코드와 검증기의 테스트
+pytest -q tests/test_decision_api_perf_tools.py tests/test_decision_api_perf_evidence.py
+```
+
+## 다시 측정하기
+
+Docker와 Python 3.11 이상만 있으면 된다. 다른 패키지는 쓰지 않는다.
+
+```bash
+# 실험 1: 변형마다 5회. 실행 한 번에 약 3분, 전체 약 30분
+python performance-tests/decision-api/tools/run_event_loop_blocking.py \
+  --variant before=a9ea3e0 --variant after=3615d5b --users 100000 --repetitions 5
+
+# 원본을 증거로 변환. --harness-commit은 측정할 때의 HEAD
+python performance-tests/decision-api/tools/analyze_event_loop_blocking.py \
+  artifacts/decision-api/event-loop-blocking-v1 --harness-commit "$(git rev-parse HEAD)"
+```
+
+분석은 무효 규칙에 걸린 실행이 섞여 있으면 멈춘다. 그 실행 디렉터리를 `artifacts/decision-api/<실험>/invalid/`로 옮기고 `--first-repetition`으로 같은 번호를 다시 실행한다. 옮긴 실행은 `summary.json`의 `invalidRuns`에 사유와 함께 남는다.
