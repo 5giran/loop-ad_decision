@@ -108,3 +108,7 @@ def test_other_modules_import_only_the_public_names() -> None:
         if name not in PUBLIC_NAMES
     }
     assert unknown == {}
+
+
+def test_the_package_exports_exactly_the_public_names() -> None:
+    assert sorted(getattr(repositories, "__all__", [])) == PUBLIC_NAMES

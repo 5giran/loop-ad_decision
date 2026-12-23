@@ -22,7 +22,7 @@ run의 안전성은 HTTP 응답뿐 아니라 저장된 scope·experiment·snapsh
 
 - [create_run](../../app/decision/service.py), 기준 130행: source 선택 → scope 계산 → 기존 run 조회 → run/experiment 삽입 → V2 binding.
 - [get_promotion_run_service](../../app/decision/router.py), 기준 180행: 실제 repository 구성 후 dependency 종료 시 commit, 예외 시 rollback, finally close.
-- [PromotionRunRepository.insert_if_absent](../../app/decision/repositories.py), 기준 1264행: INSERT … ON CONFLICT DO NOTHING.
+- [PromotionRunRepository.insert_if_absent](../../app/decision/repositories/run.py), 분리 전 `repositories.py` 기준 1264행: INSERT … ON CONFLICT DO NOTHING.
 - [canonical promotion_runs DDL](https://github.com/krafton-jungle-project-4team/loop-ad_data-source_contract/blob/0ec2cef0290f4659ad21ccc1dd2a20df2801ff50/postgres/schema.sql#L1416): scope CHECK와 composite UNIQUE.
 - [V2 binding 제약](https://github.com/krafton-jungle-project-4team/loop-ad_data-source_contract/blob/0ec2cef0290f4659ad21ccc1dd2a20df2801ff50/postgres/schema.sql#L2825): binding 집합·identity·lifecycle을 검사하는 지연 제약.
 
