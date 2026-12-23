@@ -3322,6 +3322,32 @@
     },
     "reason": "The first measurement compared every client connection with pool size + 1. The generation coordinator opens up to three short connections of its own every 30 seconds, so the criterion counted connections the pool does not own. The second measurement counts the pool's sessions by application_name."
   },
+  "burstCheck": {
+    "path": "duplicate-burst-check.csv",
+    "harnessCommit": "40fd6dcc46a99e2bb00a11ce02cdbf4627b4f114",
+    "variants": {
+      "main": {
+        "commit": "7c41961b717e",
+        "concurrency": [
+          200
+        ],
+        "bursts": 5,
+        "passedBursts": 0,
+        "requests": 1000,
+        "non200Responses": 505
+      },
+      "pool-5": {
+        "commit": "0865fabae6b8",
+        "concurrency": [
+          200
+        ],
+        "bursts": 5,
+        "passedBursts": 5,
+        "requests": 1000,
+        "non200Responses": 0
+      }
+    }
+  },
   "limitations": [
     "One local machine runs the API, PostgreSQL, ClickHouse and k6 together; throughput, latency and connection counts are not production numbers.",
     "Only the API container is limited (1 vCPU, 2048 MiB); PostgreSQL uses default settings, including max_connections = 100, and has the host's CPUs to itself.",
@@ -3373,6 +3399,10 @@
     {
       "path": "background-connections-diagnosis.txt",
       "sha256": "8dc51ada16976215e8419dcdb1a569549032cbd6fb77aa9d6955b58d3abc34c8"
+    },
+    {
+      "path": "duplicate-burst-check.csv",
+      "sha256": "a581f42f7b0256b587e65e421c8da7706b7f62fb716b8e864ab04d4091724802"
     }
   ],
   "sourceEvidence": [
@@ -8785,6 +8815,311 @@
       "path": "artifacts/decision-api/connection-pool-v1-diagnosis/background-connections.txt",
       "bytes": 2258,
       "sha256": "8dc51ada16976215e8419dcdb1a569549032cbd6fb77aa9d6955b58d3abc34c8"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/environment.json",
+      "bytes": 464,
+      "sha256": "c4692324c6de8ab5bc037abea826ea6ff92bda556a5b54341b21339ba5390490"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/main-c200-01/run.json",
+      "bytes": 923,
+      "sha256": "cc0d36779d0dbaffba80d0a45a4f02524cdc1e2833d13b5dec416cabb6474563"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/main-c200-01/points.json",
+      "bytes": 1157544,
+      "sha256": "a2fe26a67e8f03a824d6536ea9a2da1e5098da738338b9eda1214931c01c63ab"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/main-c200-01/k6.log",
+      "bytes": 13801,
+      "sha256": "f500d2152d6fb362d17f607981a055fc8c4a5d9f275ac24ccbb2d0eb309f97ce"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/main-c200-01/api.log",
+      "bytes": 1817420,
+      "sha256": "4fe77c19a2a6a8f8e3a1b1641049fe9c02a830a0aaaf4972ab293bba3456289e"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/main-c200-01/connections.log",
+      "bytes": 2027,
+      "sha256": "43019205319f01aada5be613fafd7f30c0990081e521e36a4d2cdc2c2b7dd7b8"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/main-c200-01/seed.log",
+      "bytes": 977,
+      "sha256": "347228b07f3a295ad666f3a782d51ddc520b8dc4071fa114c2c07454cf5dbb1b"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/main-c200-02/run.json",
+      "bytes": 923,
+      "sha256": "7c2c927919df05b170160d7483ae1beed4ed663eee1b7a867ffab2eb8168510c"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/main-c200-02/points.json",
+      "bytes": 1157814,
+      "sha256": "00869be1c3919fedf2dc5a778cde20a263f4b7031df84f5b0847e733ad43976a"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/main-c200-02/k6.log",
+      "bytes": 13802,
+      "sha256": "f143008c189c318d0ec2cd469dfebc673f7128ef527659726d4c49485209b6ab"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/main-c200-02/api.log",
+      "bytes": 1817445,
+      "sha256": "c29a63a76d8d2dfffd938b137297fd321c1c0757de0081b5bac326d769b610f1"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/main-c200-02/connections.log",
+      "bytes": 1959,
+      "sha256": "b9623ef6b6bd806bd0bd5135763a65a892e10f0b062af91d070f3fc0e6976de6"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/main-c200-02/seed.log",
+      "bytes": 977,
+      "sha256": "df8daec2d94d504544954787a73b3158ddc8b988b16d34dd6413f6e78c33c476"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/main-c200-03/run.json",
+      "bytes": 923,
+      "sha256": "b33d3f5f67526fd1a7a3a1b76870f07dc88238df1a4586f12055f3a843f67da4"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/main-c200-03/points.json",
+      "bytes": 1157344,
+      "sha256": "bd0f62de4d9d35b4136e0c82fcbb43108b84bf9dd8b30545f9164850b5c8706d"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/main-c200-03/k6.log",
+      "bytes": 13802,
+      "sha256": "c4b31151bf19098cb60c71331092eeccffc20a3887d2acb6a6b60019978399ca"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/main-c200-03/api.log",
+      "bytes": 1817350,
+      "sha256": "e162078c6724ebc205fefe98330f9666068bc5f33283f0fa66a79e2e71351b50"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/main-c200-03/connections.log",
+      "bytes": 1981,
+      "sha256": "7f6501d10e39c2e929a011bcb885711979b274c50412c143486514d07b0241b7"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/main-c200-03/seed.log",
+      "bytes": 977,
+      "sha256": "be46408aca1532d0d23249cca4ccc2b555026daec6d088b0ee9a31d4784cb144"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/main-c200-04/run.json",
+      "bytes": 923,
+      "sha256": "72456412bdfe88230b3553887ac840d2d7ccfcfa9520ef46cd7b3388d3a2acdb"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/main-c200-04/points.json",
+      "bytes": 1157831,
+      "sha256": "895942076e5d180d278e7200fed71d7fccf6b5c7d7779148266223e661826556"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/main-c200-04/k6.log",
+      "bytes": 13801,
+      "sha256": "a850a588f9c2857a47d71eca3045547e5d1ca9f0497696fe89ade886f6fc4c53"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/main-c200-04/api.log",
+      "bytes": 1817398,
+      "sha256": "2f78db02da2622aadf4042d4e721cc183b6a17ad8086ac08bcf888e135759865"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/main-c200-04/connections.log",
+      "bytes": 2002,
+      "sha256": "04d14094b335a705d00f72a44759097d3d50a79d2ce7ee02fdf03120b47a8409"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/main-c200-04/seed.log",
+      "bytes": 977,
+      "sha256": "495430bc653e3439b52a86782e2651f4088bac028f1a10c2e26779f2ff221759"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/main-c200-05/run.json",
+      "bytes": 923,
+      "sha256": "cd97f9fa16cdef0759b74995bce0dd7a59cb013d83b042ed85fe5f7bef499f94"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/main-c200-05/points.json",
+      "bytes": 1157533,
+      "sha256": "1095f0760714822663324588fa277354b17cb7b399a27867613425770d616151"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/main-c200-05/k6.log",
+      "bytes": 13802,
+      "sha256": "04b8a3e49bee0b3ffb177934b3a32c3c5460a2b6b4c1eddfb41080e506fb5b7e"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/main-c200-05/api.log",
+      "bytes": 1817275,
+      "sha256": "e7298e99c6409977e9df75e7a0e05478c9fd3fe046e4fabb503521330fafa4b6"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/main-c200-05/connections.log",
+      "bytes": 2002,
+      "sha256": "61f500dc7758a636e343741bff83d1674b3891bc2041bb0e792456732285a19d"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/main-c200-05/seed.log",
+      "bytes": 977,
+      "sha256": "8f414c90df3b463e80d0c6760c6067129b0904b8a2d395d9fd4cf81cb3586c63"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/pool-5-c200-01/run.json",
+      "bytes": 949,
+      "sha256": "0f91ef72432b2a3aaa1e5e23316f2e4f33dcf6da06d884b6318197bc1e486c5c"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/pool-5-c200-01/points.json",
+      "bytes": 1144026,
+      "sha256": "40c09dadf49283ecdd3e3324259489cad9e51beb452a5b6939f9a55fe32b7916"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/pool-5-c200-01/k6.log",
+      "bytes": 3145,
+      "sha256": "1b6f610a1f188857cbcddfe84ff392377355e3645ae9bfc99569edad462b41e4"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/pool-5-c200-01/api.log",
+      "bytes": 1479154,
+      "sha256": "503a63880bf6b756117390e4c6ae507807b7cf1b4bab5240bd926f45099b7e29"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/pool-5-c200-01/connections.log",
+      "bytes": 1680,
+      "sha256": "19aa3cae60aa88dc3a4825adc2aad9222377686c595418c9a167cf3d8a2afb1c"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/pool-5-c200-01/seed.log",
+      "bytes": 977,
+      "sha256": "c0a7cf3af6af3bb99922145a89c702a790638984219277fc35bbfcfcde4526ab"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/pool-5-c200-02/run.json",
+      "bytes": 949,
+      "sha256": "2fae31346c2e140fcf8a476d1506b2608ee4fcb3e4e43b1df10990113afcb263"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/pool-5-c200-02/points.json",
+      "bytes": 1144373,
+      "sha256": "5c64ef696290a8939991561a2c153eeaf46202d2ad1e80475f386d6cf496485b"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/pool-5-c200-02/k6.log",
+      "bytes": 3151,
+      "sha256": "dda744f8de4a0d929bb64f7b52ee539ca539cdb856cad93000b266a443b41e58"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/pool-5-c200-02/api.log",
+      "bytes": 1479150,
+      "sha256": "2bd7d0e6039493ef0c4fa5e52506ec5b31677b1e64561690cedf8f35922728f8"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/pool-5-c200-02/connections.log",
+      "bytes": 1680,
+      "sha256": "36e07a5fde801ead7c10702a50eb472867ed469ab7dda7b9d32d2b13dd34de48"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/pool-5-c200-02/seed.log",
+      "bytes": 977,
+      "sha256": "bce721dff32670bdebd5e445fdca7b6f4d8a15acd092f68925a2b9c201ee93d3"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/pool-5-c200-03/run.json",
+      "bytes": 949,
+      "sha256": "39dfb7885c238bb88437d429ddd83117124f1d5ba0977d617a75e8627589ac48"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/pool-5-c200-03/points.json",
+      "bytes": 1144164,
+      "sha256": "1ba95fefad0b42134b13866cff3c1f9209105e2b7b958b141d2794dde4a0e4aa"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/pool-5-c200-03/k6.log",
+      "bytes": 3151,
+      "sha256": "ed16629a3be04e82d83ca56e99b781b9998b771b49eaa93124ba2352481d389b"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/pool-5-c200-03/api.log",
+      "bytes": 1479140,
+      "sha256": "61d8a03355af43c503ad9fdc03db014f1a657cfae131375b7645f494c82b89b4"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/pool-5-c200-03/connections.log",
+      "bytes": 1680,
+      "sha256": "ae46050297f8603e17352495a615c20698090de77106d19fb88c60ca6b3e3be6"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/pool-5-c200-03/seed.log",
+      "bytes": 977,
+      "sha256": "e2b9ea1992955f51fe512d720032d8c88594f9a5120ed481bb2f1c6be3321cf8"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/pool-5-c200-04/run.json",
+      "bytes": 949,
+      "sha256": "af7d1f3d8c7cf722438c262f076b941244e779b906f813f6dcacb6dd7ebd4173"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/pool-5-c200-04/points.json",
+      "bytes": 1143664,
+      "sha256": "dfb04987ceaaac0c68f389da7d92ff88fad64fad80a30dea62c9234cc10eaaf6"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/pool-5-c200-04/k6.log",
+      "bytes": 3154,
+      "sha256": "fa4b08bfc943cc9c11575b2d0eafb7db6499df277cc45a6c1df2bfdf4a6f28a2"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/pool-5-c200-04/api.log",
+      "bytes": 1479162,
+      "sha256": "bc1cd36bf7a6e1e6072c19454b9aae6436471383effae10579f494bd88955947"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/pool-5-c200-04/connections.log",
+      "bytes": 1701,
+      "sha256": "081af8880f0b386fed0eccaf8fda009d69072f785787b78069b47f8977667616"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/pool-5-c200-04/seed.log",
+      "bytes": 977,
+      "sha256": "0bc1d73357fbf8f6af6762345f38ff3676e521e15140f4dcb217cf90aee83fe7"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/pool-5-c200-05/run.json",
+      "bytes": 949,
+      "sha256": "2024e88f762752c96d69a5f5a311f0e571f6b654bbc90faee3b1c444760b0abc"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/pool-5-c200-05/points.json",
+      "bytes": 1143690,
+      "sha256": "d40de0b2c45c47e275fa33f108760f16c1bb06e681d05c4c89c3399dfd447dbb"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/pool-5-c200-05/k6.log",
+      "bytes": 3148,
+      "sha256": "c5d14380cf85298aa9cae55d2be2b7cd724a81e6263b49e595279687b4610ab6"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/pool-5-c200-05/api.log",
+      "bytes": 1479149,
+      "sha256": "a2cc12bb73603846f6463e75eef8c70c1a32cfadcf46e2ed5769c09f2d37d5fc"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/pool-5-c200-05/connections.log",
+      "bytes": 1701,
+      "sha256": "3b15371cee895e515de9c551d364c6147e5f8694b1cd619be7bb56ca3f3f7b62"
+    },
+    {
+      "path": "artifacts/decision-api/connection-pool-v1-burst-check/pool-5-c200-05/seed.log",
+      "bytes": 977,
+      "sha256": "cbd588c6089a7e82ae772bcf705f03a7e1e637b419a3aad27cda399e297d3ca8"
     }
   ]
 }

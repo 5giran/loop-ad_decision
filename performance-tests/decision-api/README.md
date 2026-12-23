@@ -19,7 +19,7 @@ Decision API가 부하를 받을 때 어떻게 동작하는지 로컬에서 재�
 | --- | --- | --- |
 | [1. 이벤트 루프 블로킹](evidence/experiments/event-loop-blocking-v1/report.md) | 긴 배치 하나가 도는 동안 `/health`가 응답하는가 | `passed`. 배치 중 `/health` 최대 지연이 수정 전 105.1초(5회 중앙값)에서 수정 후 66.4ms로 줄었다. 배치 소요 시간은 그대로다(108.7초 → 107.9초) |
 | [2. 동시 중복 run 생성](evidence/experiments/concurrent-duplicate-runs-v1/report.md) | 같은 run 생성 요청 10~200개가 동시에 와도 run 하나로 수렴하는가 | `follow_up_required`. 수정 후 코드는 20회 모두 run 하나로 수렴했다. 동시 200개에서는 매번 101개가 PostgreSQL 연결 한도 때문에 HTTP 500을 받았고, 이것은 실험 3으로 넘겼다. 수정 전 코드는 동시 50개부터 5회 모두 API 전체가 멈췄다 |
-| [3. 커넥션 풀](evidence/experiments/connection-pool-v1/report.md) | 요청이 PostgreSQL 연결 한도(100)보다 많이 겹칠 때 실패하는가. 연결을 언제, 어디서 가져와야 하는가 | `passed`. 이전 코드는 가상 사용자 200명에서 run 생성 요청의 27.1%, 평가 요청의 44.3%가 실패했다(5회 중앙값). 연결을 첫 쿼리에서 크기 5인 풀에서 빌리게 한 뒤에는 실패가 없었고, 처리량은 이전 코드가 요청을 모두 처리한 셀에서 1.25~3.21배였다. 풀만 넣고 연결을 의존성에서 미리 빌리는 변형은 100명부터 처리량이 초당 1건 아래로 떨어졌다 |
+| [3. 커넥션 풀](evidence/experiments/connection-pool-v1/report.md) | 요청이 PostgreSQL 연결 한도(100)보다 많이 겹칠 때 실패하는가. 연결을 언제, 어디서 가져와야 하는가 | `passed`. 이전 코드는 가상 사용자 200명에서 run 생성 요청의 27.1%, 평가 요청의 44.3%가 실패했다(5회 중앙값). 연결을 첫 쿼리에서 크기 5인 풀에서 빌리게 한 뒤에는 실패가 없었고, 처리량은 이전 코드가 요청을 모두 처리한 셀에서 1.25~3.21배였다. 풀만 넣고 연결을 의존성에서 미리 빌리는 변형은 100명부터 처리량이 초당 1건 아래로 떨어졌다. 실험 2에서 101개가 500을 받던 동시 200개 버스트는 5회 모두 200개가 전부 200을 받았다 |
 
 ## 공통 측정 방법
 
@@ -88,6 +88,12 @@ python performance-tests/decision-api/tools/analyze_connection_pool.py \
 
 # 요청이 없을 때 API가 풀 밖에서 여는 연결을 PostgreSQL 로그에서 읽는다 (판정에는 쓰지 않는다)
 python performance-tests/decision-api/tools/diagnose_background_connections.py --ref 4165bd9 --pool-size 5
+
+# 실험 2의 동시 200개 버스트를 풀이 있는 코드로 다시 실행 (판정에는 쓰지 않는다). 약 10분
+# 결과를 증거에 넣으려면 analyze_connection_pool.py에 --burst-check <이 출력 디렉터리>를 준다
+python performance-tests/decision-api/tools/run_duplicate_run_create.py \
+  --variant main=7c41961 --variant pool-5=0865fab --levels 200 --repetitions 5 \
+  --output artifacts/decision-api/connection-pool-v1-burst-check
 ```
 
 분석은 무효 규칙에 걸린 실행이 섞여 있으면 멈춘다. 그 실행 디렉터리를 `artifacts/decision-api/<실험>/invalid/`로 옮기고 `--first-repetition`으로 같은 번호를 다시 실행한다. 옮긴 실행은 `summary.json`의 `invalidRuns`에 사유와 함께 남는다.

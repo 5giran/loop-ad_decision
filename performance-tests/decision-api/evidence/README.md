@@ -11,6 +11,7 @@
 | `superseded-runs.csv` | 측정 도구나 판정 기준의 결함 때문에 다시 측정한 경우, 먼저 잰 결과. 판정에는 쓰지 않는다 |
 | `hang-diagnosis.txt` | API가 멈췄을 때 채취한 DB 세션과 Python 스택. 판정에는 쓰지 않는다 |
 | `background-connections-diagnosis.txt` | 요청이 없을 때 API가 풀 밖에서 연 PostgreSQL 세션의 목록. 판정에는 쓰지 않는다 |
+| `duplicate-burst-check.csv` | 실험 2의 버스트를 실험 3 뒤에 다시 실행한 결과. 버스트 하나당 한 행. 판정에는 쓰지 않는다 |
 
 ## 상태
 
