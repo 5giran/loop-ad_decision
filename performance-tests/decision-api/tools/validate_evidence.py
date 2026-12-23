@@ -476,6 +476,38 @@ def _check_connection_pool(summary: dict, directory: Path) -> None:
     _same("decision", summary["decision"], decision)
     _same("status", summary["status"], decision["status"])
 
+    # Bursts of experiment 2 repeated afterwards, kept for the record: the
+    # table must be hash-checked, each row must agree with itself, and the
+    # counts quoted per variant must be the table's.
+    check = summary.get("burstCheck")
+    if check is not None:
+        listed = {item["path"] for item in summary["derivedEvidence"]}
+        _require(check["path"] in listed, "the burst check table has no recorded hash")
+        counted: dict[str, dict] = {}
+        for row in _read_csv(directory / check["path"]):
+            label = row["run"]
+            requests, answered = int(row["requests"]), int(row["status_200"])
+            _same(f"{label}.all_answered_200", row["all_answered_200"] == "True", answered == requests)
+            _same(
+                f"{label}.passed",
+                row["passed"] == "True",
+                all(row[name] == "True" for name in
+                    ("all_answered_200", "same_run_id", "rows_complete", "alive_after_burst")),
+            )
+            variant = counted.setdefault(
+                row["variant"],
+                {"commit": row["commit"], "concurrency": set(), "bursts": 0, "passedBursts": 0,
+                 "requests": 0, "non200Responses": 0},
+            )
+            variant["concurrency"].add(int(row["concurrency"]))
+            variant["bursts"] += 1
+            variant["passedBursts"] += row["passed"] == "True"
+            variant["requests"] += requests
+            variant["non200Responses"] += requests - answered
+        for variant in counted.values():
+            variant["concurrency"] = sorted(variant["concurrency"])
+        _same("burstCheck.variants", check["variants"], counted)
+
 
 CHECKS: dict[str, Callable[[dict, Path], None]] = {
     "event-loop-blocking-v1": _check_event_loop_blocking,

@@ -674,3 +674,94 @@ def test_a_diagnosis_is_kept_with_the_results_and_protected_by_its_hash(tmp_path
 
     kept.write_text("background sessions opened: 0\n")
     _rejected(root, "derived evidence changed after the summary was written: background-connections-diagnosis.txt")
+
+
+# --- the burst of experiment 2, repeated with the chosen configuration -------
+
+BURST_COLUMNS = (
+    "run,variant,commit,concurrency,repetition,requests,status_200,status_500,no_response,connection_errors,"
+    "status_other,all_answered_200,same_run_id,rows_complete,alive_after_burst,passed"
+)
+
+
+def _burst(variant: str, repetition: int, *, answered: int, requests: int = 200) -> str:
+    failed = requests - answered
+    all_answered = failed == 0
+    return (
+        f"{variant}-c{requests:03d}-{repetition:02d},{variant},{'a' * 12 if variant == 'main' else 'b' * 12},{requests},"
+        f"{repetition},{requests},{answered},{failed},0,0,0,{all_answered},True,True,True,{all_answered}"
+    )
+
+
+def _burst_table(tmp_path: Path) -> Path:
+    path = tmp_path / "bursts.csv"
+    rows = [_burst("main", 1, answered=99), _burst("main", 2, answered=101),
+            _burst("pool-5", 1, answered=200), _burst("pool-5", 2, answered=200)]
+    path.write_text("\n".join([BURST_COLUMNS, *rows]) + "\n")
+    return path
+
+
+def _write_tree_with_burst_check(tmp_path: Path) -> Path:
+    root = tmp_path / "evidence"
+    experiment = root / "experiments" / EXPERIMENT
+    summary = pool.write_evidence(
+        experiment, _runs(), invalid=[], environment=None, recorded_at="2026-12-24",
+        harness_commit=None, code=[], sources=[], burst_check={"table": _burst_table(tmp_path), "harnessCommit": "d" * 40},
+    )
+    (experiment / "report.md").write_text("# report\n")
+    evidence.update_index(root, summary, generated_at="2026-12-24")
+    return root
+
+
+def test_a_burst_check_is_kept_with_the_results_and_counted_per_variant(tmp_path: Path):
+    root = _write_tree_with_burst_check(tmp_path)
+    summary = _summary(root)
+
+    kept = root / "experiments" / EXPERIMENT / "duplicate-burst-check.csv"
+    assert kept.read_text() == (tmp_path / "bursts.csv").read_text()
+    assert summary["burstCheck"] == {
+        "path": "duplicate-burst-check.csv",
+        "harnessCommit": "d" * 40,
+        "variants": {
+            "main": {"commit": "a" * 12, "concurrency": [200], "bursts": 2, "passedBursts": 0,
+                     "requests": 400, "non200Responses": 200},
+            "pool-5": {"commit": "b" * 12, "concurrency": [200], "bursts": 2, "passedBursts": 2,
+                       "requests": 400, "non200Responses": 0},
+        },
+    }
+    assert [item["path"] for item in summary["derivedEvidence"]] == ["runs.csv", "duplicate-burst-check.csv"]
+    assert summary["status"] == "passed"  # the check does not enter the decision
+
+
+def test_evidence_with_a_burst_check_validates(tmp_path: Path):
+    root = _write_tree_with_burst_check(tmp_path)
+
+    assert validate_evidence.validate(evidence_root=root) == [f"validated {EXPERIMENT} (passed)"]
+
+
+def test_a_burst_count_the_table_does_not_support_is_rejected(tmp_path: Path):
+    root = _write_tree_with_burst_check(tmp_path)
+    _edit_summary(root, lambda summary: summary["burstCheck"]["variants"]["main"].update(passedBursts=2))
+
+    _rejected(root, "burstCheck.variants")
+
+
+def test_a_burst_marked_passed_despite_failed_responses_is_rejected(tmp_path: Path):
+    root = tmp_path / "evidence"
+    experiment = root / "experiments" / EXPERIMENT
+    table = _burst_table(tmp_path)
+    # 99 of 200 answered, yet marked as all answered and passed.
+    table.write_text(table.read_text().replace("200,99,101,0,0,0,False,True,True,True,False",
+                                               "200,99,101,0,0,0,True,True,True,True,True"))
+    summary = pool.write_evidence(
+        experiment, _runs(), invalid=[], environment=None, recorded_at="2026-12-24",
+        harness_commit=None, code=[], sources=[], burst_check={"table": table, "harnessCommit": "d" * 40},
+    )
+    (experiment / "report.md").write_text("# report\n")
+    evidence.update_index(root, summary, generated_at="2026-12-24")
+
+    _rejected(root, r"main-c200-01\.all_answered_200")
+
+
+def test_without_a_burst_check_nothing_is_said_about_one(tree: Path):
+    assert "burstCheck" not in _summary(tree)
