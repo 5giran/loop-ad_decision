@@ -140,7 +140,8 @@ class Stack:
     def _env(self) -> dict[str, str]:
         return os.environ | {
             "PERF_API_IMAGE": self.image,
-            "PERF_OUTPUT_DIR": str(self.output_dir),
+            # Absolute: compose reads a relative path without "./" as a volume name.
+            "PERF_OUTPUT_DIR": str(self.output_dir.resolve()),
             "PERF_DECISION_POSTGRES_POOL_SIZE": "" if self.api_pool_size is None else str(self.api_pool_size),
         }
 
