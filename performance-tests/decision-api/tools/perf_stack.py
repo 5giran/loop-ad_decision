@@ -20,6 +20,8 @@ COMPOSE_FILES = (
     ROOT / "compose.demo.yml",
     ROOT / "performance-tests" / "decision-api" / "compose.perf.yml",
 )
+# Layered on top when a run wants the API's stage timers (see profiling/).
+PROFILE_COMPOSE_FILE = ROOT / "performance-tests" / "decision-api" / "compose.profile.yml"
 PROJECT = "loopad-decision-perf"
 # k6 exits with this code when a script calls exec.test.abort(), which the
 # scenarios use to stop the probes once the measured work has finished.
@@ -72,7 +74,9 @@ HARNESS_PATHS = (
     "compose.demo.yml",
     "scripts/demo",
     "performance-tests/decision-api/compose.perf.yml",
+    "performance-tests/decision-api/compose.profile.yml",
     "performance-tests/decision-api/k6",
+    "performance-tests/decision-api/profiling",
     "performance-tests/decision-api/tools",
 )
 
@@ -130,10 +134,12 @@ class Stack:
     output_dir: Path
     # LOOPAD_DECISION_POSTGRES_POOL_SIZE for the API; None leaves it unset.
     api_pool_size: int | None = None
+    # Start the API with stage timers; profiles land in output_dir.
+    profiled: bool = False
 
     def _compose(self, *args: str) -> list[str]:
         command = ["docker", "compose", "--project-name", PROJECT]
-        for path in COMPOSE_FILES:
+        for path in (*COMPOSE_FILES, *((PROFILE_COMPOSE_FILE,) if self.profiled else ())):
             command += ["--file", str(path)]
         return [*command, *args]
 
