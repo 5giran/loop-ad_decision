@@ -1,0 +1,321 @@
+Diagnosis of an API that stopped answering after a burst of identical run-creation requests.
+Captured once, outside the measured runs. Not used for any verdict.
+
+captured at : 2026-12-23T09:09:21+00:00
+API commit  : a9ea3e0dc27d6c9ed2738b651372154531c39e7f
+burst       : 50 identical requests (k6/duplicate-run-create.js)
+attempt     : 2 of at most 5
+observed    : /health did not answer within 5 s after the burst
+
+== PostgreSQL client sessions that are not idle ==
+
+pid |        state        |    waiting_for     | blocked_by |                         current_or_last_statement                          
+-----+---------------------+--------------------+------------+----------------------------------------------------------------------------
+ 137 | active              | Lock:transactionid | {130}      |  INSERT INTO promotion_runs ( promotion_run_id, project_id, 
+ 130 | idle in transaction | Client:ClientRead  | {}         |  SELECT member.user_id FROM promotion_run_target_bindings AS binding JOIN 
+(2 rows)
+
+== Python stacks of the API process (py-spy 0.4.4; py-spy dump --pid 1) ==
+
+Process 1: python -m app.server
+Python v3.12.14 (/usr/local/bin/python3.12)
+
+Thread 1 (idle): "MainThread"
+    Connection.wait (psycopg/connection.py:506)
+    Cursor.execute (psycopg/cursor.py:113)
+    PsycopgPostgresExecutor.fetchone (app/decision/repositories.py:91)
+    PromotionRunRepository.insert_if_absent (app/decision/repositories.py:1265)
+    PromotionRunService.create_run (app/decision/service.py:295)
+    log_context_scope.<locals>.wrapper (app/logging.py:121)
+    create_promotion_run (app/decision/router.py:469)
+    run_endpoint_function (fastapi/routing.py:388)
+    get_request_handler.<locals>.app (fastapi/routing.py:769)
+    request_response.<locals>.app.<locals>.app (fastapi/routing.py:165)
+    wrap_app_handling_exceptions.<locals>.wrapped_app (starlette/_exception_handler.py:42)
+    request_response.<locals>.app (fastapi/routing.py:179)
+    APIRoute.handle (fastapi/routing.py:1379)
+    _IncludedRouter._handle_selected (fastapi/routing.py:1955)
+    APIRouter.handle (fastapi/routing.py:3055)
+    _IncludedRouter.handle (fastapi/routing.py:1926)
+    APIRouter.app (fastapi/routing.py:2969)
+    Router.__call__ (starlette/routing.py:697)
+    AsyncExitStackMiddleware.__call__ (fastapi/middleware/asyncexitstack.py:18)
+    wrap_app_handling_exceptions.<locals>.wrapped_app (starlette/_exception_handler.py:42)
+    ExceptionMiddleware.__call__ (starlette/middleware/exceptions.py:63)
+    BaseHTTPMiddleware.__call__.<locals>.call_next.<locals>.coro (starlette/middleware/base.py:149)
+    TaskHandle._run_coro (anyio/_core/_tasks.py:327)
+    Runner.run (asyncio/runners.py:118)
+    run (asyncio/runners.py:195)
+    Server.run (uvicorn/server.py:87)
+    run (uvicorn/main.py:666)
+    main (app/server.py:10)
+    <module> (app/server.py:18)
+    _run_code (<frozen runpy>:88)
+    _run_module_as_main (<frozen runpy>:198)
+Thread 7 (idle): "loop-ad-generation_0"
+    Condition.wait (threading.py:359)
+    Event.wait (threading.py:655)
+    GenerationCoordinator._heartbeat_loop (app/generation/coordinator.py:227)
+    _WorkItem.run (concurrent/futures/thread.py:59)
+    _worker (concurrent/futures/thread.py:93)
+    Thread.run (threading.py:1012)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 8 (idle): "loop-ad-generation_1"
+    Condition.wait (threading.py:359)
+    GenerationCoordinator._wait_for_work (app/generation/coordinator.py:362)
+    GenerationCoordinator._worker_loop (app/generation/coordinator.py:197)
+    _WorkItem.run (concurrent/futures/thread.py:59)
+    _worker (concurrent/futures/thread.py:93)
+    Thread.run (threading.py:1012)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 9 (idle): "loop-ad-generation_2"
+    Condition.wait (threading.py:359)
+    GenerationCoordinator._wait_for_work (app/generation/coordinator.py:362)
+    GenerationCoordinator._worker_loop (app/generation/coordinator.py:197)
+    _WorkItem.run (concurrent/futures/thread.py:59)
+    _worker (concurrent/futures/thread.py:93)
+    Thread.run (threading.py:1012)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 20 (idle): "AnyIO worker thread"
+    Condition.wait (threading.py:355)
+    Queue.get (queue.py:171)
+    WorkerThread.run (anyio/_backends/_asyncio.py:1113)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 33 (idle): "AnyIO worker thread"
+    Condition.wait (threading.py:355)
+    Queue.get (queue.py:171)
+    WorkerThread.run (anyio/_backends/_asyncio.py:1113)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 34 (idle): "AnyIO worker thread"
+    Condition.wait (threading.py:355)
+    Queue.get (queue.py:171)
+    WorkerThread.run (anyio/_backends/_asyncio.py:1113)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 35 (idle): "AnyIO worker thread"
+    Condition.wait (threading.py:355)
+    Queue.get (queue.py:171)
+    WorkerThread.run (anyio/_backends/_asyncio.py:1113)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 36 (idle): "AnyIO worker thread"
+    Condition.wait (threading.py:355)
+    Queue.get (queue.py:171)
+    WorkerThread.run (anyio/_backends/_asyncio.py:1113)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 37 (idle): "AnyIO worker thread"
+    Condition.wait (threading.py:355)
+    Queue.get (queue.py:171)
+    WorkerThread.run (anyio/_backends/_asyncio.py:1113)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 38 (idle): "AnyIO worker thread"
+    Condition.wait (threading.py:355)
+    Queue.get (queue.py:171)
+    WorkerThread.run (anyio/_backends/_asyncio.py:1113)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 39 (idle): "AnyIO worker thread"
+    Condition.wait (threading.py:355)
+    Queue.get (queue.py:171)
+    WorkerThread.run (anyio/_backends/_asyncio.py:1113)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 40 (idle): "AnyIO worker thread"
+    Condition.wait (threading.py:355)
+    Queue.get (queue.py:171)
+    WorkerThread.run (anyio/_backends/_asyncio.py:1113)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 41 (idle): "AnyIO worker thread"
+    Condition.wait (threading.py:355)
+    Queue.get (queue.py:171)
+    WorkerThread.run (anyio/_backends/_asyncio.py:1113)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 42 (idle): "AnyIO worker thread"
+    Condition.wait (threading.py:355)
+    Queue.get (queue.py:171)
+    WorkerThread.run (anyio/_backends/_asyncio.py:1113)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 43 (idle): "AnyIO worker thread"
+    Condition.wait (threading.py:355)
+    Queue.get (queue.py:171)
+    WorkerThread.run (anyio/_backends/_asyncio.py:1113)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 44 (idle): "AnyIO worker thread"
+    Condition.wait (threading.py:355)
+    Queue.get (queue.py:171)
+    WorkerThread.run (anyio/_backends/_asyncio.py:1113)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 45 (idle): "AnyIO worker thread"
+    Condition.wait (threading.py:355)
+    Queue.get (queue.py:171)
+    WorkerThread.run (anyio/_backends/_asyncio.py:1113)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 52 (idle): "AnyIO worker thread"
+    Condition.wait (threading.py:355)
+    Queue.get (queue.py:171)
+    WorkerThread.run (anyio/_backends/_asyncio.py:1113)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 53 (idle): "AnyIO worker thread"
+    Condition.wait (threading.py:355)
+    Queue.get (queue.py:171)
+    WorkerThread.run (anyio/_backends/_asyncio.py:1113)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 54 (idle): "AnyIO worker thread"
+    Condition.wait (threading.py:355)
+    Queue.get (queue.py:171)
+    WorkerThread.run (anyio/_backends/_asyncio.py:1113)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 55 (idle): "AnyIO worker thread"
+    Condition.wait (threading.py:355)
+    Queue.get (queue.py:171)
+    WorkerThread.run (anyio/_backends/_asyncio.py:1113)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 56 (idle): "AnyIO worker thread"
+    Condition.wait (threading.py:355)
+    Queue.get (queue.py:171)
+    WorkerThread.run (anyio/_backends/_asyncio.py:1113)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 57 (idle): "AnyIO worker thread"
+    Condition.wait (threading.py:355)
+    Queue.get (queue.py:171)
+    WorkerThread.run (anyio/_backends/_asyncio.py:1113)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 58 (idle): "AnyIO worker thread"
+    Condition.wait (threading.py:355)
+    Queue.get (queue.py:171)
+    WorkerThread.run (anyio/_backends/_asyncio.py:1113)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 59 (idle): "AnyIO worker thread"
+    Condition.wait (threading.py:355)
+    Queue.get (queue.py:171)
+    WorkerThread.run (anyio/_backends/_asyncio.py:1113)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 60 (idle): "AnyIO worker thread"
+    Condition.wait (threading.py:355)
+    Queue.get (queue.py:171)
+    WorkerThread.run (anyio/_backends/_asyncio.py:1113)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 61 (idle): "AnyIO worker thread"
+    Condition.wait (threading.py:355)
+    Queue.get (queue.py:171)
+    WorkerThread.run (anyio/_backends/_asyncio.py:1113)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 62 (idle): "AnyIO worker thread"
+    Condition.wait (threading.py:355)
+    Queue.get (queue.py:171)
+    WorkerThread.run (anyio/_backends/_asyncio.py:1113)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 63 (idle): "AnyIO worker thread"
+    Condition.wait (threading.py:355)
+    Queue.get (queue.py:171)
+    WorkerThread.run (anyio/_backends/_asyncio.py:1113)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 64 (idle): "AnyIO worker thread"
+    Condition.wait (threading.py:355)
+    Queue.get (queue.py:171)
+    WorkerThread.run (anyio/_backends/_asyncio.py:1113)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 65 (idle): "AnyIO worker thread"
+    Condition.wait (threading.py:355)
+    Queue.get (queue.py:171)
+    WorkerThread.run (anyio/_backends/_asyncio.py:1113)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 66 (idle): "AnyIO worker thread"
+    Condition.wait (threading.py:355)
+    Queue.get (queue.py:171)
+    WorkerThread.run (anyio/_backends/_asyncio.py:1113)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 67 (idle): "AnyIO worker thread"
+    Condition.wait (threading.py:355)
+    Queue.get (queue.py:171)
+    WorkerThread.run (anyio/_backends/_asyncio.py:1113)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 68 (idle): "AnyIO worker thread"
+    Condition.wait (threading.py:355)
+    Queue.get (queue.py:171)
+    WorkerThread.run (anyio/_backends/_asyncio.py:1113)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 69 (idle): "AnyIO worker thread"
+    Condition.wait (threading.py:355)
+    Queue.get (queue.py:171)
+    WorkerThread.run (anyio/_backends/_asyncio.py:1113)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 70 (idle): "AnyIO worker thread"
+    Condition.wait (threading.py:355)
+    Queue.get (queue.py:171)
+    WorkerThread.run (anyio/_backends/_asyncio.py:1113)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 71 (idle): "AnyIO worker thread"
+    Condition.wait (threading.py:355)
+    Queue.get (queue.py:171)
+    WorkerThread.run (anyio/_backends/_asyncio.py:1113)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 72 (idle): "AnyIO worker thread"
+    Condition.wait (threading.py:355)
+    Queue.get (queue.py:171)
+    WorkerThread.run (anyio/_backends/_asyncio.py:1113)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 73 (idle): "AnyIO worker thread"
+    Condition.wait (threading.py:355)
+    Queue.get (queue.py:171)
+    WorkerThread.run (anyio/_backends/_asyncio.py:1113)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 74 (idle): "AnyIO worker thread"
+    Condition.wait (threading.py:355)
+    Queue.get (queue.py:171)
+    WorkerThread.run (anyio/_backends/_asyncio.py:1113)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 75 (idle): "AnyIO worker thread"
+    Condition.wait (threading.py:355)
+    Queue.get (queue.py:171)
+    WorkerThread.run (anyio/_backends/_asyncio.py:1113)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 76 (idle): "AnyIO worker thread"
+    Condition.wait (threading.py:355)
+    Queue.get (queue.py:171)
+    WorkerThread.run (anyio/_backends/_asyncio.py:1113)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)
+Thread 77 (idle): "AnyIO worker thread"
+    Condition.wait (threading.py:355)
+    Queue.get (queue.py:171)
+    WorkerThread.run (anyio/_backends/_asyncio.py:1113)
+    Thread._bootstrap_inner (threading.py:1075)
+    Thread._bootstrap (threading.py:1032)

@@ -8,6 +8,7 @@ Decision API가 부하를 받을 때 어떻게 동작하는지 로컬에서 재�
 | `compose.perf.yml` | 데모 스택(`compose.demo.yml`) 위에 덧씌우는 실험용 설정 |
 | `tools/run_*.py` | 실험 실행. 원본은 저장소 최상위의 `artifacts/decision-api/`에 쌓인다(커밋하지 않음) |
 | `tools/analyze_*.py` | 원본을 `evidence/`의 CSV·SVG·`summary.json`으로 바꾼다 |
+| `tools/diagnose_*.py` | 원인을 보려고 한 번 채취하는 진단. 판정에는 쓰지 않는다 |
 | `tools/validate_evidence.py` | 커밋된 증거가 서로 맞는지 다시 계산해 확인한다 |
 | `evidence/` | 커밋하는 결과. [형식 설명](evidence/README.md) |
 | `artifacts/` | 커밋하지 않는 원본의 [경계 설명](artifacts/README.md) |
@@ -17,6 +18,7 @@ Decision API가 부하를 받을 때 어떻게 동작하는지 로컬에서 재�
 | 실험 | 질문 | 결과 |
 | --- | --- | --- |
 | [1. 이벤트 루프 블로킹](evidence/experiments/event-loop-blocking-v1/report.md) | 긴 배치 하나가 도는 동안 `/health`가 응답하는가 | `passed`. 배치 중 `/health` 최대 지연이 수정 전 105.1초(5회 중앙값)에서 수정 후 66.4ms로 줄었다. 배치 소요 시간은 그대로다(108.7초 → 107.9초) |
+| [2. 동시 중복 run 생성](evidence/experiments/concurrent-duplicate-runs-v1/report.md) | 같은 run 생성 요청 10~200개가 동시에 와도 run 하나로 수렴하는가 | `follow_up_required`. 수정 후 코드는 20회 모두 run 하나로 수렴했다. 동시 200개에서는 매번 101개가 PostgreSQL 연결 한도 때문에 HTTP 500을 받았고, 이것은 실험 3으로 넘겼다. 수정 전 코드는 동시 50개부터 5회 모두 API 전체가 멈췄다 |
 
 ## 공통 측정 방법
 
@@ -25,7 +27,8 @@ Decision API가 부하를 받을 때 어떻게 동작하는지 로컬에서 재�
 - **API 자원 제한.** API 컨테이너는 팀 dev 환경의 Fargate 태스크와 같은 1 vCPU, 2048 MiB로 제한한다. PostgreSQL과 ClickHouse는 기본 설정이다.
 - **부하 도구.** k6(이미지 digest 고정)를 compose 네트워크 안에서 실행한다. 호스트 포트를 열지 않는다.
 - **기준 먼저.** 가설, 판정 기준, 실행을 무효로 하는 규칙은 측정을 시작하기 전에 보고서에 써서 커밋한다. 검증기에도 같은 기준이 들어 있다.
-- **반복.** 변형마다 유효한 실행 5회. 중앙값과 최소·최대를 함께 적는다.
+- **반복.** 변형마다(실험 2는 변형과 동시 요청 수의 조합마다) 유효한 실행 5회. 중앙값과 최소·최대를 함께 적는다.
+- **다시 측정한 경우.** 측정 도구의 결함으로 결과를 판정에 쓸 수 없으면 도구를 고쳐 전부 다시 측정한다. 먼저 잰 결과는 지우지 않고 보고서와 `superseded-runs.csv`에 남긴다.
 - **주장 범위.** 한 대의 로컬 머신에서 한 수정 전후 비교다. 절대 시간은 운영 환경의 수치가 아니다.
 
 ## 큰 고객군을 만드는 방법
@@ -42,7 +45,8 @@ python performance-tests/decision-api/tools/validate_evidence.py
 python performance-tests/decision-api/tools/validate_evidence.py --verify-local-artifacts
 
 # 분석 코드와 검증기의 테스트
-pytest -q tests/test_decision_api_perf_tools.py tests/test_decision_api_perf_evidence.py
+pytest -q tests/test_decision_api_perf_tools.py tests/test_decision_api_duplicate_runs_analysis.py \
+  tests/test_decision_api_perf_evidence.py
 ```
 
 ## 다시 측정하기
@@ -57,6 +61,18 @@ python performance-tests/decision-api/tools/run_event_loop_blocking.py \
 # 원본을 증거로 변환. --harness-commit은 측정할 때의 HEAD
 python performance-tests/decision-api/tools/analyze_event_loop_blocking.py \
   artifacts/decision-api/event-loop-blocking-v1 --harness-commit "$(git rev-parse HEAD)"
+
+# 실험 2: 변형과 동시 요청 수(1, 10, 50, 200)의 조합마다 5회. 전체 약 40분
+# 수정 전 코드가 멈추는 버스트는 120초를 기다린 뒤 끝난다
+python performance-tests/decision-api/tools/run_duplicate_run_create.py \
+  --variant before=a9ea3e0 --variant after=93e52d6 --repetitions 5
+
+# 원본을 증거로 변환
+python performance-tests/decision-api/tools/analyze_duplicate_run_create.py \
+  artifacts/decision-api/concurrent-duplicate-runs-v1
+
+# 수정 전 코드가 멈췄을 때의 DB 세션과 Python 스택을 채취 (판정에는 쓰지 않는다)
+python performance-tests/decision-api/tools/diagnose_run_create_hang.py --ref a9ea3e0
 ```
 
 분석은 무효 규칙에 걸린 실행이 섞여 있으면 멈춘다. 그 실행 디렉터리를 `artifacts/decision-api/<실험>/invalid/`로 옮기고 `--first-repetition`으로 같은 번호를 다시 실행한다. 옮긴 실행은 `summary.json`의 `invalidRuns`에 사유와 함께 남는다.

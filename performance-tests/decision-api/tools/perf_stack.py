@@ -59,6 +59,27 @@ def image_id(tag: str) -> str:
     ).stdout.strip()
 
 
+# Everything outside the API image that shapes a measurement. The runner
+# refuses to start while any of it differs from the commit it records.
+HARNESS_PATHS = (
+    "compose.demo.yml",
+    "scripts/demo",
+    "performance-tests/decision-api/compose.perf.yml",
+    "performance-tests/decision-api/k6",
+    "performance-tests/decision-api/tools",
+)
+
+
+def harness_commit() -> str:
+    """The commit the measurement code is at; an error if it has uncommitted changes."""
+    dirty = run(
+        ["git", "-C", str(ROOT), "status", "--porcelain", "--", *HARNESS_PATHS], capture_output=True
+    ).stdout.strip()
+    if dirty:
+        raise RuntimeError(f"commit the measurement code before measuring:\n{dirty}")
+    return git_commit("HEAD")
+
+
 def environment() -> dict[str, object]:
     """What the numbers were measured on. Recorded next to every result."""
     info = json.loads(run(["docker", "info", "--format", "{{json .}}"], capture_output=True).stdout)
@@ -121,13 +142,43 @@ class Stack:
         )
         return time.monotonic() - started
 
-    def k6(self, script: str, env: dict[str, str], *, points: str = "points.json") -> int:
+    def k6(
+        self, script: str, env: dict[str, str], *, points: str = "points.json", log: str = "k6.log"
+    ) -> int:
         """Run one k6 script; raw points go to output_dir/points."""
         arguments = ["--profile", "tools", "run", "--rm", "-T"]
         for key, value in env.items():
             arguments += ["--env", f"{key}={value}"]
         arguments += ["k6", "run", "--out", f"json=/out/{points}", f"/scripts/{script}"]
-        return self.compose(*arguments, check=False, log="k6.log").returncode
+        return self.compose(*arguments, check=False, log=log).returncode
+
+    def start_connection_sampler(self, *, interval_seconds: float = 0.1) -> subprocess.Popen:
+        """Sample PostgreSQL client connections into connections.log until terminated.
+
+        Each line is: epoch seconds, client connections, connections not idle,
+        connections waiting on a lock. The sampler's own connection is excluded
+        from the counts but does occupy one of the server's connection slots.
+        """
+        query = (
+            "SELECT round(extract(epoch FROM clock_timestamp())::numeric, 3), count(*), "
+            "count(*) FILTER (WHERE state <> 'idle'), "
+            "count(*) FILTER (WHERE wait_event_type = 'Lock') "
+            "FROM pg_stat_activity "
+            "WHERE backend_type = 'client backend' AND pid <> pg_backend_pid() "
+            f"\\watch {interval_seconds}\n"
+        )
+        handle = (self.output_dir / "connections.log").open("w")
+        sampler = subprocess.Popen(
+            self._compose(
+                "exec", "-T", "postgres", "psql", "--username", "loopad", "--dbname", "loopad",
+                "--tuples-only", "--no-align", "--field-separator", ",",
+            ),
+            stdin=subprocess.PIPE, stdout=handle, stderr=subprocess.STDOUT, env=self._env(), text=True,
+        )
+        assert sampler.stdin is not None
+        sampler.stdin.write(query)
+        sampler.stdin.flush()
+        return sampler
 
     def psql(self, query: str) -> str:
         result = self.compose(
@@ -135,6 +186,32 @@ class Stack:
             "--tuples-only", "--no-align", "--command", query,
         )
         return result.stdout.strip()
+
+    def api_answers_health(self, *, timeout_seconds: int = 5) -> bool:
+        """Whether the API answers /health in time, asked from inside its own container."""
+        probe = (
+            "import urllib.request; "
+            f"urllib.request.urlopen('http://127.0.0.1:8080/health', timeout={timeout_seconds}).read()"
+        )
+        try:
+            result = subprocess.run(
+                self._compose("exec", "-T", "decision-api", "python", "-c", probe),
+                env=self._env(), capture_output=True, timeout=timeout_seconds + 20, check=False,
+            )
+        except subprocess.TimeoutExpired:
+            return False
+        return result.returncode == 0
+
+    def database_sessions(self) -> dict[str, int]:
+        """Client sessions by state and wait type, such as 'active/Lock' or 'idle in transaction/Client'."""
+        rows = self.psql(
+            "SELECT state || '/' || coalesce(wait_event_type, '-'), count(*) "
+            "FROM pg_stat_activity "
+            "WHERE backend_type = 'client backend' AND pid <> pg_backend_pid() "
+            "AND application_name <> 'psql' "
+            "GROUP BY 1 ORDER BY 1"
+        )
+        return {key: int(count) for key, _, count in (row.partition("|") for row in rows.splitlines() if row)}
 
     def save_api_logs(self) -> None:
         self.compose("logs", "--no-color", "decision-api", log="api.log")
