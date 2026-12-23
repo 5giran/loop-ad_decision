@@ -1,0 +1,159 @@
+"""Shared plumbing for the Decision API load experiments.
+
+Each experiment runs against a disposable copy of the demo stack
+(compose.demo.yml plus compose.perf.yml) under its own compose project name,
+with the API image built from an exact git commit. Only the standard library
+is used, so the host needs Docker and Python 3.11+ and nothing else.
+"""
+from __future__ import annotations
+
+import json
+import os
+import platform
+import subprocess
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+COMPOSE_FILES = (
+    ROOT / "compose.demo.yml",
+    ROOT / "performance-tests" / "decision-api" / "compose.perf.yml",
+)
+PROJECT = "loopad-decision-perf"
+# k6 exits with this code when a script calls exec.test.abort(), which the
+# scenarios use to stop the probes once the measured work has finished.
+K6_ABORTED_BY_SCRIPT = 108
+
+
+def run(command: list[str], *, check: bool = True, **kwargs) -> subprocess.CompletedProcess:
+    return subprocess.run(command, check=check, text=True, **kwargs)
+
+
+def git_commit(ref: str) -> str:
+    return run(
+        ["git", "-C", str(ROOT), "rev-parse", f"{ref}^{{commit}}"], capture_output=True
+    ).stdout.strip()
+
+
+def build_image(ref: str) -> tuple[str, str]:
+    """Build the API image from the tree of one commit, never from the working tree."""
+    commit = git_commit(ref)
+    tag = f"loopad-decision-api:perf-{commit[:12]}"
+    archive = subprocess.Popen(
+        ["git", "-C", str(ROOT), "archive", "--format=tar", commit], stdout=subprocess.PIPE
+    )
+    try:
+        run(["docker", "build", "--quiet", "--tag", tag, "-"], stdin=archive.stdout, capture_output=True)
+    finally:
+        if archive.stdout is not None:
+            archive.stdout.close()
+        if archive.wait() != 0:
+            raise RuntimeError(f"git archive failed for {commit}")
+    return tag, commit
+
+
+def image_id(tag: str) -> str:
+    return run(
+        ["docker", "image", "inspect", "--format", "{{.Id}}", tag], capture_output=True
+    ).stdout.strip()
+
+
+def environment() -> dict[str, object]:
+    """What the numbers were measured on. Recorded next to every result."""
+    info = json.loads(run(["docker", "info", "--format", "{{json .}}"], capture_output=True).stdout)
+    compose = run(["docker", "compose", "version", "--short"], capture_output=True).stdout.strip()
+    return {
+        "hostPlatform": platform.platform(),
+        "hostMachine": platform.machine(),
+        "dockerServerVersion": info.get("ServerVersion"),
+        "dockerCpus": info.get("NCPU"),
+        "dockerMemoryBytes": info.get("MemTotal"),
+        "dockerOperatingSystem": info.get("OperatingSystem"),
+        "composeVersion": compose,
+        "apiContainerLimit": {"cpus": 1.0, "memoryMiB": 2048},
+        "topology": "single node: API, PostgreSQL, ClickHouse and k6 share one Docker host",
+    }
+
+
+@dataclass
+class Stack:
+    """One disposable stack for one measurement run."""
+
+    image: str
+    output_dir: Path
+
+    def _compose(self, *args: str) -> list[str]:
+        command = ["docker", "compose", "--project-name", PROJECT]
+        for path in COMPOSE_FILES:
+            command += ["--file", str(path)]
+        return [*command, *args]
+
+    def _env(self) -> dict[str, str]:
+        return os.environ | {
+            "PERF_API_IMAGE": self.image,
+            "PERF_OUTPUT_DIR": str(self.output_dir),
+        }
+
+    def compose(self, *args: str, check: bool = True, log: str | None = None) -> subprocess.CompletedProcess:
+        command = self._compose(*args)
+        if log is None:
+            return run(command, check=check, env=self._env(), capture_output=True)
+        with (self.output_dir / log).open("w") as handle:
+            return run(command, check=check, env=self._env(), stdout=handle, stderr=subprocess.STDOUT)
+
+    def up(self) -> None:
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+        # k6 runs as an unprivileged user and writes its raw points here.
+        self.output_dir.chmod(0o777)
+        self.down()
+        self.compose("up", "--detach", "--no-build", "--wait", log="compose-up.log")
+
+    def down(self) -> None:
+        self.compose("--profile", "tools", "down", "--volumes", "--remove-orphans", check=False)
+
+    def seed(self, *args: str) -> float:
+        started = time.monotonic()
+        self.compose(
+            "--profile", "tools", "run", "--rm", "-T", "demo-tools",
+            "python", "scripts/demo/seed.py", *args,
+            log="seed.log",
+        )
+        return time.monotonic() - started
+
+    def k6(self, script: str, env: dict[str, str], *, points: str = "points.json") -> int:
+        """Run one k6 script; raw points go to output_dir/points."""
+        arguments = ["--profile", "tools", "run", "--rm", "-T"]
+        for key, value in env.items():
+            arguments += ["--env", f"{key}={value}"]
+        arguments += ["k6", "run", "--out", f"json=/out/{points}", f"/scripts/{script}"]
+        return self.compose(*arguments, check=False, log="k6.log").returncode
+
+    def psql(self, query: str) -> str:
+        result = self.compose(
+            "exec", "-T", "postgres", "psql", "--username", "loopad", "--dbname", "loopad",
+            "--tuples-only", "--no-align", "--command", query,
+        )
+        return result.stdout.strip()
+
+    def save_api_logs(self) -> None:
+        self.compose("logs", "--no-color", "decision-api", log="api.log")
+
+    def api_container_state(self) -> dict[str, object]:
+        """Whether the API container survived the run (restarts, OOM kill)."""
+        container = self.compose("ps", "--all", "--quiet", "decision-api").stdout.strip()
+        state = json.loads(
+            run(
+                ["docker", "inspect", "--format", "{{json .State}}", container],
+                capture_output=True,
+            ).stdout
+        )
+        restarts = run(
+            ["docker", "inspect", "--format", "{{.RestartCount}}", container],
+            capture_output=True,
+        ).stdout.strip()
+        return {
+            "status": state.get("Status"),
+            "oomKilled": state.get("OOMKilled"),
+            "restartCount": int(restarts),
+        }

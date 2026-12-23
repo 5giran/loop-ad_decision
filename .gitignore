@@ -18,6 +18,10 @@ artifacts/
 !performance-tests/ann-search/artifacts/
 performance-tests/ann-search/artifacts/*
 !performance-tests/ann-search/artifacts/README.md
+# Same boundary for the Decision API load experiments.
+!performance-tests/decision-api/artifacts/
+performance-tests/decision-api/artifacts/*
+!performance-tests/decision-api/artifacts/README.md
 evaluation_manifests/**/*.execution-started.json
 evaluation_manifests/**/*.execution-started.json.lock
 

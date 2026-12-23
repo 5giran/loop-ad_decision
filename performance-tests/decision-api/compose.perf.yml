@@ -1,0 +1,33 @@
+# Overrides for the load experiments. Always layered on the demo stack:
+#
+#   docker compose -f compose.demo.yml -f performance-tests/decision-api/compose.perf.yml ...
+#
+# The experiment runner (tools/perf_stack.py) sets the two variables. Relative
+# paths resolve from the repository root, the directory of compose.demo.yml.
+services:
+  decision-api:
+    # The API image under test, built from a specific git commit by the runner.
+    image: ${PERF_API_IMAGE:?PERF_API_IMAGE is set by the experiment runner}
+    # Same size as the team's dev Fargate task for this service
+    # (loop-ad_infra src/dev-config.ts: cpu 1024, memoryLimitMiB 2048, one task).
+    cpus: 1.0
+    mem_limit: 2048m
+    # Nothing is published on the host: k6 reaches the API inside the compose
+    # network, so an experiment never collides with a running demo stack.
+    ports: !reset []
+
+  demo-tools:
+    # Seed with the same application code that serves the requests.
+    image: ${PERF_API_IMAGE:?PERF_API_IMAGE is set by the experiment runner}
+
+  k6:
+    image: grafana/k6@sha256:3d8e5c7f1d53ec59408c2ffbd9943602a0985ffcbd4a2430ec00f3ffca89796e # v2.4.0
+    profiles: ["tools"]
+    environment:
+      API_URL: http://decision-api:8080
+    volumes:
+      - ./performance-tests/decision-api/k6:/scripts:ro
+      - ${PERF_OUTPUT_DIR:?PERF_OUTPUT_DIR is set by the experiment runner}:/out
+    depends_on:
+      decision-api:
+        condition: service_healthy

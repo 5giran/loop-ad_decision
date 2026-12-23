@@ -100,6 +100,15 @@ jobs:
       - name: Walk through the Decision lifecycle
         run: make demo-walkthrough
 
+      # The load experiments seed large audiences with --fast-load. Run the
+      # same walkthrough on data seeded that way so the two paths cannot drift.
+      - name: Repeat on a fast-load seed
+        run: |
+          make demo-down
+          make demo-up
+          make demo-seed USERS=6000 SEED_ARGS=--fast-load
+          make demo-walkthrough
+
       - name: Show container logs on failure
         if: ${{ failure() }}
         run: docker compose -f compose.demo.yml logs --no-color --tail 200
