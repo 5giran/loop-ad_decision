@@ -69,6 +69,8 @@ def test_the_pool_connects_like_a_single_connection_and_is_bounded_by_the_settin
                 "user": settings.aurora_username,
                 "password": settings.aurora_password,
                 "autocommit": False,
+                # Lets pg_stat_activity tell the pool's sessions from any other.
+                "application_name": "loopad-decision-pool",
             },
             "min_size": 7,
             "max_size": 7,

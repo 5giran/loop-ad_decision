@@ -10,6 +10,10 @@ from app.config import Settings
 
 # How long a request waits for a pooled connection before it is turned away.
 DECISION_POSTGRES_POOL_TIMEOUT_SECONDS = 10.0
+# The name the pool's sessions carry in pg_stat_activity, so the connections
+# the pool holds can be told from those opened elsewhere (the generation
+# coordinator, a psql session).
+DECISION_POSTGRES_POOL_APPLICATION_NAME = "loopad-decision-pool"
 
 
 def _postgres_connection_options(settings: Settings) -> dict[str, Any]:
@@ -37,7 +41,8 @@ def create_decision_connection_pool(settings: Settings) -> Any:
 
     size = settings.decision_postgres_pool_size
     return ConnectionPool(
-        kwargs=_postgres_connection_options(settings),
+        kwargs=_postgres_connection_options(settings)
+        | {"application_name": DECISION_POSTGRES_POOL_APPLICATION_NAME},
         min_size=size,
         max_size=size,
         timeout=DECISION_POSTGRES_POOL_TIMEOUT_SECONDS,
