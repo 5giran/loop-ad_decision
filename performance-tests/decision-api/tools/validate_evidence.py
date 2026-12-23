@@ -294,7 +294,6 @@ CONNECTION_POOL_CRITERIA = {
     "durationSeconds": 30,
     "requestTimeoutSeconds": 60,
     "healthTimeoutMs": 5000,
-    "connectionsBeyondPoolAllowed": 1,
     "requiredRunsPerCell": 5,
     "closeEnoughRatio": 0.95,
     "clearlyFasterRatio": 1.05,
@@ -317,7 +316,9 @@ CONNECTION_POOL_STATUS_COLUMNS = (
 CONNECTION_POOL_AGGREGATES = (
     ("throughputPerSecond", "throughput_per_second"), ("errorRatePercent", "error_rate_percent"),
     ("latencyP50Ms", "latency_p50_ms"), ("latencyP95Ms", "latency_p95_ms"), ("latencyP99Ms", "latency_p99_ms"),
-    ("peakConnections", "peak_connections"), ("healthP99Ms", "health_p99_ms"), ("healthMaxMs", "health_max_ms"),
+    ("peakConnections", "peak_connections"), ("peakPoolConnections", "peak_pool_connections"),
+    ("peakOtherConnections", "peak_other_connections"),
+    ("healthP99Ms", "health_p99_ms"), ("healthMaxMs", "health_max_ms"),
 )
 
 
@@ -408,10 +409,17 @@ def _check_connection_pool(summary: dict, directory: Path) -> None:
             float(row["throughput_per_second"]) <= succeeded / criteria["durationSeconds"] + 0.0015,
             f"{name}.throughput_per_second is more than its {succeeded} successful responses allow",
         )
+        # The pool's own sessions are counted apart from every other connection.
+        pooled, connections = int(row["peak_pool_connections"]), int(row["peak_connections"])
+        _require(
+            pooled <= connections,
+            f"{name}.peak_pool_connections {pooled} is more than its {connections} connections",
+        )
         within_pool = ""
         if row["pool_size"] not in ("", "0"):
-            allowed = int(row["pool_size"]) + criteria["connectionsBeyondPoolAllowed"]
-            within_pool = str(int(row["peak_connections"]) <= allowed)
+            within_pool = str(pooled <= int(row["pool_size"]))
+        else:
+            _require(pooled == 0, f"{name}.peak_pool_connections {pooled} for a variant without a pool")
         _same(f"{name}.connections_within_pool", row["connections_within_pool"], within_pool)
         healthy = (
             int(row["health_requests"]) > 0

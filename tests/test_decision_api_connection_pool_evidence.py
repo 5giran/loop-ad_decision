@@ -60,7 +60,7 @@ def _cached_metrics(*, vus: int, pool_size: int | None, per_second: int, failed:
         pool_size=pool_size,
         duration_seconds=30,
         points=pool.CellPoints(load=load, health=health, dropped_health=0),
-        samples=[(START, peak, min(peak, 40), 0)],
+        samples=[(START, peak, min(peak, 40), 0, peak if pool_size else 0)],
         log={"http500": failed, "http503": 0, "connectionLimitErrors": failed},
     )
 
@@ -253,7 +253,8 @@ def test_responses_that_do_not_add_up_to_the_requests_are_rejected(tree: Path):
 
 def test_a_row_marked_within_the_pool_despite_more_connections_is_rejected(tree: Path):
     def change(rows):
-        _row(rows, "pool-5-01")["peak_connections"] = "7"
+        _row(rows, "pool-5-01")["peak_pool_connections"] = "6"
+        _row(rows, "pool-5-01")["peak_connections"] = "6"
 
     _edit_rows(tree, change)
 
@@ -348,7 +349,9 @@ def test_a_median_throughput_the_runs_do_not_support_is_rejected(tree: Path):
 
 
 @pytest.mark.parametrize(
-    "aggregate", ["latencyP50Ms", "latencyP95Ms", "latencyP99Ms", "errorRatePercent", "peakConnections", "healthP99Ms", "healthMaxMs"]
+    "aggregate",
+    ["latencyP50Ms", "latencyP95Ms", "latencyP99Ms", "errorRatePercent", "peakConnections", "peakPoolConnections",
+     "peakOtherConnections", "healthP99Ms", "healthMaxMs"],
 )
 def test_any_other_aggregate_the_runs_do_not_support_is_rejected(tree: Path, aggregate: str):
     def change(summary):
@@ -462,7 +465,7 @@ def test_a_status_that_is_not_the_decisions_is_rejected(tree: Path):
 @pytest.mark.parametrize(
     ("key", "value"),
     [
-        ("healthTimeoutMs", 60000), ("connectionsBeyondPoolAllowed", 50), ("requiredRunsPerCell", 1),
+        ("healthTimeoutMs", 60000), ("connectionsBeyondPoolAllowed", 1), ("requiredRunsPerCell", 1),
         ("closeEnoughRatio", 0.5), ("clearlyFasterRatio", 1.0), ("durationSeconds", 5),
     ],
 )
@@ -562,3 +565,91 @@ def test_the_validator_recomputes_no_issue(tmp_path: Path):
 
     assert _summary(root)["status"] == "no_issue_found"
     assert validate_evidence.validate(evidence_root=root) == [f"validated {EXPERIMENT} (no_issue_found)"]
+
+
+def test_more_pool_sessions_than_connections_are_rejected(tree: Path):
+    def change(rows):
+        _row(rows, "pool-5-01")["peak_pool_connections"] = "5"
+        _row(rows, "pool-5-01")["peak_connections"] = "4"
+
+    _edit_rows(tree, change)
+
+    _rejected(tree, "pool-5-01 run_create/10.peak_pool_connections")
+
+
+def test_pool_sessions_claimed_for_a_variant_without_a_pool_are_rejected(tree: Path):
+    def change(rows):
+        _row(rows, "lazy-no-pool-01")["peak_pool_connections"] = "3"
+
+    _edit_rows(tree, change)
+
+    _rejected(tree, "lazy-no-pool-01 run_create/10.peak_pool_connections")
+
+
+# --- an earlier measurement that was replaced --------------------------------------
+
+
+def _earlier(tmp_path: Path) -> dict:
+    """What the analysis of the first measurement wrote, as the amended analysis is given it."""
+    directory = tmp_path / "earlier"
+    directory.mkdir()
+    (directory / "runs.csv").write_text("run,variant,passed\npool-5-01,pool-5,False\npool-5-02,pool-5,True\n")
+    summary = {
+        "status": "fix_incomplete",
+        "harnessCommit": "c" * 40,
+        "criteria": {"connectionsBeyondPoolAllowed": 1},
+        "decision": {"status": "fix_incomplete", "poolSizeChosen": None},
+    }
+    (directory / "summary.json").write_text(json.dumps(summary))
+    return {"directory": directory, "reason": "the connection criterion counted sessions the pool did not open"}
+
+
+def _write_tree_with_earlier(tmp_path: Path) -> Path:
+    root = tmp_path / "evidence"
+    experiment = root / "experiments" / EXPERIMENT
+    summary = pool.write_evidence(
+        experiment, _runs(), invalid=[], environment={"hostMachine": "test"}, recorded_at="2026-12-24",
+        harness_commit=None, code=[], sources=[], superseded=_earlier(tmp_path),
+    )
+    (experiment / "report.md").write_text("# report\n")
+    evidence.update_index(root, summary, generated_at="2026-12-24")
+    return root
+
+
+def test_a_replaced_measurement_is_kept_next_to_the_one_that_counts(tmp_path: Path):
+    root = _write_tree_with_earlier(tmp_path)
+    experiment = root / "experiments" / EXPERIMENT
+    summary = _summary(root)
+
+    assert (experiment / "superseded-runs.csv").read_text() == (tmp_path / "earlier" / "runs.csv").read_text()
+    assert summary["supersededMeasurement"] == {
+        "path": "superseded-runs.csv",
+        "runs": 2,
+        "harnessCommit": "c" * 40,
+        "status": "fix_incomplete",
+        "criteria": {"connectionsBeyondPoolAllowed": 1},
+        "decision": {"status": "fix_incomplete", "poolSizeChosen": None},
+        "reason": "the connection criterion counted sessions the pool did not open",
+    }
+    assert [item["path"] for item in summary["derivedEvidence"]] == ["runs.csv", "superseded-runs.csv"]
+    # The verdict comes from the runs that count.
+    assert summary["status"] == "passed"
+
+
+def test_evidence_with_a_replaced_measurement_validates(tmp_path: Path):
+    root = _write_tree_with_earlier(tmp_path)
+
+    assert validate_evidence.validate(evidence_root=root) == [f"validated {EXPERIMENT} (passed)"]
+
+
+def test_a_replaced_measurement_edited_after_the_fact_is_rejected(tmp_path: Path):
+    root = _write_tree_with_earlier(tmp_path)
+    path = root / "experiments" / EXPERIMENT / "superseded-runs.csv"
+    path.write_text(path.read_text().replace("False", "True"))
+
+    _rejected(root, "derived evidence changed after the summary was written: superseded-runs.csv")
+
+
+def test_without_a_replaced_measurement_nothing_is_said_about_one(tree: Path):
+    assert "supersededMeasurement" not in _summary(tree)
+    assert not (tree / "experiments" / EXPERIMENT / "superseded-runs.csv").exists()

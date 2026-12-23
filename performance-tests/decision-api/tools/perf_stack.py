@@ -28,6 +28,9 @@ K6_ABORTED_BY_SCRIPT = 108
 SAMPLER_NAME = "perf-connection-sampler"
 # Sessions that belong to the measurement, not to the application under test.
 HARNESS_SESSIONS = f"('psql', '{SAMPLER_NAME}')"
+# The application_name the API gives the sessions of its connection pool
+# (app/db.py, DECISION_POSTGRES_POOL_APPLICATION_NAME).
+POOL_SESSION_NAME = "loopad-decision-pool"
 
 
 def run(command: list[str], *, check: bool = True, **kwargs) -> subprocess.CompletedProcess:
@@ -72,6 +75,24 @@ HARNESS_PATHS = (
     "performance-tests/decision-api/k6",
     "performance-tests/decision-api/tools",
 )
+
+
+def connection_sample_query(*, interval_seconds: float, pool_sessions: bool = False) -> str:
+    """The psql input that prints one line of connection counts every interval."""
+    counts = [
+        "count(*)",
+        "count(*) FILTER (WHERE state <> 'idle')",
+        "count(*) FILTER (WHERE wait_event_type = 'Lock')",
+    ]
+    if pool_sessions:
+        counts.append(f"count(*) FILTER (WHERE application_name = '{POOL_SESSION_NAME}')")
+    return (
+        "SELECT round(extract(epoch FROM clock_timestamp())::numeric, 3), "
+        + ", ".join(counts)
+        + " FROM pg_stat_activity "
+        f"WHERE backend_type = 'client backend' AND application_name NOT IN {HARNESS_SESSIONS} "
+        f"\\watch {interval_seconds}\n"
+    )
 
 
 def harness_commit() -> str:
@@ -160,24 +181,19 @@ class Stack:
         return self.compose(*arguments, check=False, log=log).returncode
 
     def start_connection_sampler(
-        self, *, interval_seconds: float = 0.1, log: str = "connections.log"
+        self, *, interval_seconds: float = 0.1, log: str = "connections.log", pool_sessions: bool = False
     ) -> subprocess.Popen:
         """Sample PostgreSQL client connections into a log file until terminated.
 
         Each line is: epoch seconds, client connections, connections not idle,
-        connections waiting on a lock. The measurement's own sessions (this
-        sampler and the runner's psql calls) are excluded from the counts; the
-        sampler does occupy one of the server's connection slots while it runs.
+        connections waiting on a lock. With pool_sessions a fifth value
+        follows: how many of the connections are sessions of the API's
+        connection pool. The measurement's own sessions (this sampler and the
+        runner's psql calls) are excluded from the counts; the sampler does
+        occupy one of the server's connection slots while it runs.
         Stop it with stop_connection_sampler.
         """
-        query = (
-            "SELECT round(extract(epoch FROM clock_timestamp())::numeric, 3), count(*), "
-            "count(*) FILTER (WHERE state <> 'idle'), "
-            "count(*) FILTER (WHERE wait_event_type = 'Lock') "
-            "FROM pg_stat_activity "
-            f"WHERE backend_type = 'client backend' AND application_name NOT IN {HARNESS_SESSIONS} "
-            f"\\watch {interval_seconds}\n"
-        )
+        query = connection_sample_query(interval_seconds=interval_seconds, pool_sessions=pool_sessions)
         handle = (self.output_dir / log).open("w")
         sampler = subprocess.Popen(
             self._compose(

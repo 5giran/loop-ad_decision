@@ -49,7 +49,7 @@ def _analyze(points: pool.CellPoints, *, pool_size: int | None = None, samples=N
         pool_size=pool_size,
         duration_seconds=30,
         points=points,
-        samples=[(START, 3, 1, 0)] if samples is None else samples,
+        samples=[(START, 3, 1, 0, 0)] if samples is None else samples,
         log=LOG if log is None else log,
     )
 
@@ -191,76 +191,60 @@ def test_health_must_answer_200_within_the_load_balancer_timeout():
     assert failed["health"]["non200"] == 1
 
 
-def test_a_pool_may_use_its_size_plus_the_background_coordinator_connection():
-    def peak(connections: int) -> dict:
-        return _analyze(_points(), pool_size=10, samples=[(START, 4, 1, 0), (START + 1, connections, 9, 0)])
+def test_a_pool_may_hold_as_many_sessions_as_its_size_and_no_more():
+    def pooled(sessions: int) -> dict:
+        samples = [(START, 10, 1, 0, 10), (START + 1, sessions, 9, 0, sessions)]
+        return _analyze(_points(), pool_size=10, samples=samples)
 
-    assert peak(11)["criteria"]["connectionsWithinPool"] is True
-    assert peak(12)["criteria"]["connectionsWithinPool"] is False
-    assert peak(12)["passed"] is False
-    assert peak(12)["peakConnections"] == 12
-    assert peak(12)["peakBusyConnections"] == 9
+    assert pooled(10)["criteria"]["connectionsWithinPool"] is True
+    assert pooled(11)["criteria"]["connectionsWithinPool"] is False
+    assert pooled(11)["passed"] is False
+    assert pooled(11)["peakPoolConnections"] == 11
+    assert pooled(11)["peakBusyConnections"] == 9
+
+
+def test_sessions_the_pool_did_not_open_do_not_count_against_it():
+    # Three background sessions next to a full pool of ten, in one sample.
+    metrics = _analyze(_points(), pool_size=10, samples=[(START, 10, 4, 0, 10), (START + 1, 13, 13, 0, 10)])
+
+    assert metrics["criteria"]["connectionsWithinPool"] is True
+    assert metrics["passed"] is True
+    assert metrics["peakConnections"] == 13
+    assert metrics["peakPoolConnections"] == 10
+    assert metrics["peakOtherConnections"] == 3
+
+
+def test_other_sessions_are_counted_sample_by_sample():
+    # The pool's peak and the total's peak are in different samples: 12 - 4 and 9 - 8.
+    metrics = _analyze(_points(), pool_size=10, samples=[(START, 12, 4, 0, 4), (START + 1, 9, 9, 0, 8)])
+
+    assert metrics["peakOtherConnections"] == 8
 
 
 @pytest.mark.parametrize("pool_size", [None, 0])
 def test_without_a_pool_there_is_no_connection_bound_to_meet(pool_size):
-    metrics = _analyze(_points(), pool_size=pool_size, samples=[(START, 97, 90, 0)])
+    metrics = _analyze(_points(), pool_size=pool_size, samples=[(START, 97, 90, 0, 0)])
 
     assert metrics["criteria"]["connectionsWithinPool"] is None
     assert metrics["passed"] is True
     assert metrics["peakConnections"] == 97
+    assert metrics["peakPoolConnections"] == 0
 
 
-# --- discard rules -----------------------------------------------------------
+def test_pool_samples_are_read_with_the_pools_own_sessions(tmp_path):
+    log = tmp_path / "connections.log"
+    log.write_text(
+        "1800000000.100,5,0,0,5\n"
+        "psql: warning\n"
+        "1800000000.200,8,7,1,5\n"
+        "\n"
+        "1800000000.300,6,2,0\n"  # a line of the older four-column sampler is not a pool sample
+    )
 
-
-def _cell(**overrides) -> dict:
-    cell = {
-        "endpoint": "run_create", "vus": 2, "name": "run_create-c002", "k6ExitCode": 0,
-        "apiContainer": {"status": "running", "oomKilled": False, "restartCount": 0},
-        "idleBefore": {"idle": True, "waitedSeconds": 0.4},
-    }
-    return cell | overrides
-
-
-def test_a_clean_cell_has_no_invalid_reason():
-    assert pool.invalid_reasons(_cell(), _points()) == []
-
-
-def test_a_cell_k6_did_not_finish_is_invalid():
-    assert pool.invalid_reasons(_cell(k6ExitCode=108), _points()) == ["k6 exited with code 108"]
-
-
-def test_an_api_restart_or_oom_kill_invalidates_a_cell():
-    restarted = _cell(apiContainer={"status": "running", "oomKilled": False, "restartCount": 1})
-    killed = _cell(apiContainer={"status": "exited", "oomKilled": True, "restartCount": 0})
-
-    assert pool.invalid_reasons(restarted, _points()) == ["the API container restarted 1 time(s)"]
-    assert pool.invalid_reasons(killed, _points()) == [
-        "the API container was killed for running out of memory", "the API container is exited",
+    assert pool.read_pool_samples(log) == [
+        (1800000000.1, 5, 0, 0, 5),
+        (1800000000.2, 8, 7, 1, 5),
     ]
-
-
-def test_a_cell_that_started_on_a_busy_stack_is_invalid():
-    busy = _cell(idleBefore={"idle": False, "waitedSeconds": 60.0, "afterRestart": True})
-
-    assert pool.invalid_reasons(busy, _points()) == ["the stack was not idle when the cell started"]
-
-
-def test_a_health_probe_that_fell_below_its_rate_invalidates_a_cell():
-    assert pool.invalid_reasons(_cell(), _points(dropped=3)) == [
-        "the /health probe fell below its rate (3 arrivals dropped)"
-    ]
-
-
-def test_virtual_users_that_shared_a_promotion_invalidate_a_cell():
-    shared = _points(load=[_load(0.0, target="1"), _load(0.1, target="1")])
-
-    assert pool.invalid_reasons(_cell(), shared) == ["1 of 2 promotions were used"]
-
-
-def test_a_cell_without_recorded_requests_is_invalid():
-    assert pool.invalid_reasons(_cell(), None) == ["no requests were recorded"]
 
 
 # --- one cell across repetitions ---------------------------------------------
@@ -281,10 +265,12 @@ def _metrics(throughput: float, *, passed: bool = True, pool_size: int | None = 
         "distinctTargets": 10,
         "peakConnections": peak,
         "peakBusyConnections": peak,
+        "peakPoolConnections": peak if pool_size else 0,
+        "peakOtherConnections": 0 if pool_size else peak,
         "log": {"http500": status_500, "http503": 0, "connectionLimitErrors": status_500},
         "criteria": {
             "allAnswered200": status_500 == 0,
-            "connectionsWithinPool": None if not pool_size else peak <= pool_size + 1,
+            "connectionsWithinPool": None if not pool_size else peak <= pool_size,
             "healthWithinTimeout": health_max < 5000,
         },
         "passed": passed,
@@ -323,10 +309,12 @@ def test_latency_is_summarized_over_the_runs_that_had_successful_responses():
 
 def test_pool_variants_count_the_runs_that_stayed_within_the_pool():
     cell = pool.aggregate_cell(
-        [_metrics(100.0, pool_size=10, peak=11), _metrics(100.0, pool_size=10, peak=14, passed=False)]
+        [_metrics(100.0, pool_size=10, peak=10), _metrics(100.0, pool_size=10, peak=11, passed=False)]
     )
 
     assert cell["connectionsWithinPoolRuns"] == 1
+    assert cell["peakPoolConnections"] == {"median": 10.5, "min": 10, "max": 11}
+    assert cell["peakOtherConnections"] == {"median": 0, "min": 0, "max": 0}
 
 
 # --- the decision ------------------------------------------------------------

@@ -3,9 +3,12 @@
 Reads the run directories written by run_connection_pool.py and writes, into
 the experiment's evidence directory:
 
-  runs.csv      one row per cell of each valid run (a cell is one endpoint at
-                one number of virtual users)
-  summary.json  the decision, per-cell aggregates, provenance and hashes
+  runs.csv             one row per cell of each valid run (a cell is one endpoint
+                       at one number of virtual users)
+  summary.json         the decision, per-cell aggregates, provenance and hashes
+  superseded-runs.csv  only with --superseded: the table of an earlier
+                       measurement that was replaced, kept for the record and
+                       not used for the decision
 
 It also updates evidence/experiment-index.json.
 
@@ -24,6 +27,7 @@ import csv
 import gzip
 import json
 import re
+import shutil
 import statistics
 import sys
 from dataclasses import dataclass
@@ -32,7 +36,7 @@ from pathlib import Path
 
 import evidence
 import latency
-from analyze_duplicate_run_create import K6_REQUEST_TIMEOUT, read_connection_samples
+from analyze_duplicate_run_create import K6_REQUEST_TIMEOUT
 
 EXPERIMENT_ID = "connection-pool-v1"
 EXPERIMENT_VERSION = "decision_api.connection-pool.v1"
@@ -56,8 +60,6 @@ DURATION_SECONDS = 30
 REQUEST_TIMEOUT_SECONDS = 60
 # The load balancer's health check gives up after this long (ALB default).
 HEALTH_TIMEOUT_MS = 5000
-# The generation coordinator opens one short-lived connection per poll.
-COORDINATOR_CONNECTIONS = 1
 
 BASELINE = "baseline"
 EAGER_POOL = "eager-pool-10"
@@ -79,8 +81,10 @@ MEASUREMENT_CODE = [
 ]
 RUN_FILES = ("run.json", "seed.log", "prepare.log", "compose-up.log")
 CELL_FILES = ("points-{name}.json.gz", "k6-{name}.log", "api-{name}.log", "connections-{name}.log")
+SUPERSEDED_NAME = "superseded-runs.csv"
 
 _LOG_PREFIX = re.compile(r"^[\w.-]+\s+\| ?")
+_POOL_SAMPLE_LINE = re.compile(r"^\d+(\.\d+)?(,\d+){4}$")
 STATUS_KEYS = ("200", "500", "503", "noResponse", "connectionError", "other")
 
 
@@ -149,6 +153,17 @@ def read_points(path: Path) -> CellPoints:
     return CellPoints(load=load, health=health, dropped_health=dropped)
 
 
+def read_pool_samples(path: Path) -> list[tuple[float, int, int, int, int]]:
+    """Samples of (epoch seconds, client connections, not idle, waiting on a lock, sessions of the pool)."""
+    samples = []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if _POOL_SAMPLE_LINE.match(line.strip()):
+            moment, *counts = line.strip().split(",")
+            total, busy, waiting, pooled = (int(count) for count in counts)
+            samples.append((float(moment), total, busy, waiting, pooled))
+    return samples
+
+
 def summarize_api_log(path: Path) -> dict[str, int]:
     """Failed Decision responses the API logged, and connections PostgreSQL refused."""
     http_500 = http_503 = connection_limit = 0
@@ -185,7 +200,7 @@ def analyze_cell(
     pool_size: int | None,
     duration_seconds: int,
     points: CellPoints,
-    samples: list[tuple[float, int, int, int]],
+    samples: list[tuple[float, int, int, int, int]],
     log: dict[str, int],
 ) -> dict:
     """What one cell measured, and whether it met the criteria."""
@@ -206,10 +221,12 @@ def analyze_cell(
             "maxMs": round(max(health_latencies), 3),
         }
 
-    peak = max((total for _, total, _, _ in samples), default=0)
+    # The pool's sessions carry its application_name, so they are counted
+    # apart from the connections other parts of the API open.
+    peak_pooled = max((pooled for *_, pooled in samples), default=0)
     criteria = {
         "allAnswered200": requests > 0 and counts["200"] == requests,
-        "connectionsWithinPool": peak <= pool_size + COORDINATOR_CONNECTIONS if pool_size else None,
+        "connectionsWithinPool": peak_pooled <= pool_size if pool_size else None,
         "healthWithinTimeout": bool(health_latencies)
         and health_non_200 == 0
         and max(health_latencies) < HEALTH_TIMEOUT_MS,
@@ -222,8 +239,10 @@ def analyze_cell(
         "latency": latency.summarize([request.latency_ms for request in succeeded]),
         "health": health,
         "distinctTargets": len({request.target for request in points.load}),
-        "peakConnections": peak,
-        "peakBusyConnections": max((busy for _, _, busy, _ in samples), default=0),
+        "peakConnections": max((total for _, total, *_ in samples), default=0),
+        "peakBusyConnections": max((busy for _, _, busy, *_ in samples), default=0),
+        "peakPoolConnections": peak_pooled,
+        "peakOtherConnections": max((total - pooled for _, total, _, _, pooled in samples), default=0),
         "log": log,
         "criteria": criteria,
         "passed": all(value for value in criteria.values() if value is not None),
@@ -289,6 +308,8 @@ def aggregate_cell(metrics: list[dict]) -> dict:
         "latencyP95Ms": _spread(latencies("p95Ms")),
         "latencyP99Ms": _spread(latencies("p99Ms")),
         "peakConnections": _spread([item["peakConnections"] for item in metrics]),
+        "peakPoolConnections": _spread([item["peakPoolConnections"] for item in metrics]),
+        "peakOtherConnections": _spread([item["peakOtherConnections"] for item in metrics]),
         "healthP99Ms": _spread([item["health"]["p99Ms"] for item in metrics]),
         "healthMaxMs": _spread([item["health"]["maxMs"] for item in metrics]),
     }
@@ -380,7 +401,7 @@ def load_run(run_file: Path) -> dict:
                 pool_size=record.get("poolSize"),
                 duration_seconds=duration,
                 points=points,
-                samples=read_connection_samples(directory / f"connections-{name}.log"),
+                samples=read_pool_samples(directory / f"connections-{name}.log"),
                 log=summarize_api_log(directory / f"api-{name}.log"),
             )
         cells.append({"cell": cell, "metrics": metrics, "reasons": reasons})
@@ -423,7 +444,7 @@ def write_runs_csv(path: Path, runs: list[dict]) -> None:
         "error_rate_percent", "throughput_per_second",
         "latency_p50_ms", "latency_p95_ms", "latency_p99_ms", "latency_max_ms",
         "health_requests", "health_non_200", "health_p99_ms", "health_max_ms",
-        "peak_connections", "peak_busy_connections",
+        "peak_connections", "peak_busy_connections", "peak_pool_connections", "peak_other_connections",
         "logged_http_500", "logged_http_503", "logged_connection_limit_errors",
         "all_answered_200", "connections_within_pool", "health_within_timeout", "passed",
     ]
@@ -449,6 +470,7 @@ def write_runs_csv(path: Path, runs: list[dict]) -> None:
                         metrics["health"]["requests"], metrics["health"]["non200"],
                         metrics["health"]["p99Ms"], metrics["health"]["maxMs"],
                         metrics["peakConnections"], metrics["peakBusyConnections"],
+                        metrics["peakPoolConnections"], metrics["peakOtherConnections"],
                         metrics["log"]["http500"], metrics["log"]["http503"],
                         metrics["log"]["connectionLimitErrors"],
                         criteria["allAnswered200"],
@@ -468,12 +490,37 @@ def write_evidence(
     harness_commit: str | None,
     code: list[dict],
     sources: list[dict],
+    superseded: dict | None = None,
 ) -> dict:
-    """Write runs.csv and summary.json for one set of runs; return the summary."""
+    """Write runs.csv and summary.json for one set of runs; return the summary.
+
+    superseded describes an earlier measurement that this one replaces:
+    `directory`, holding the runs.csv and summary.json its analysis wrote, and
+    `reason`. Its table is kept and its verdict recorded; neither enters the
+    decision.
+    """
     ordered = _in_report_order(runs)
     output.mkdir(parents=True, exist_ok=True)
     runs_csv = output / "runs.csv"
     write_runs_csv(runs_csv, ordered)
+    derived = [runs_csv]
+    superseded_record = None
+    if superseded is not None:
+        kept = output / SUPERSEDED_NAME
+        shutil.copyfile(superseded["directory"] / "runs.csv", kept)
+        derived.append(kept)
+        earlier = json.loads((superseded["directory"] / "summary.json").read_text())
+        with kept.open(newline="") as handle:
+            earlier_runs = {row["run"] for row in csv.DictReader(handle)}
+        superseded_record = {
+            "path": SUPERSEDED_NAME,
+            "runs": len(earlier_runs),
+            "harnessCommit": earlier["harnessCommit"],
+            "status": earlier["status"],
+            "criteria": earlier["criteria"],
+            "decision": earlier["decision"],
+            "reason": superseded["reason"],
+        }
 
     grouped: dict[str, dict] = {}
     for run in ordered:
@@ -513,7 +560,6 @@ def write_evidence(
             "durationSeconds": DURATION_SECONDS,
             "requestTimeoutSeconds": REQUEST_TIMEOUT_SECONDS,
             "healthTimeoutMs": HEALTH_TIMEOUT_MS,
-            "connectionsBeyondPoolAllowed": COORDINATOR_CONNECTIONS,
             "requiredRunsPerCell": REQUIRED_RUNS_PER_CELL,
             "closeEnoughRatio": CLOSE_ENOUGH,
             "clearlyFasterRatio": CLEARLY_FASTER,
@@ -534,10 +580,11 @@ def write_evidence(
             {"run": run["name"], "variant": run["record"].get("variant"), "reasons": run["reasons"]}
             for run in invalid
         ],
+        **({"supersededMeasurement": superseded_record} if superseded_record else {}),
         "limitations": LIMITATIONS,
         "harnessCommit": harness_commit,
         "measurementCode": code,
-        "derivedEvidence": [evidence.derived_record(runs_csv, directory=output)],
+        "derivedEvidence": [evidence.derived_record(path, directory=output) for path in derived],
         "sourceEvidence": sources,
     }
     evidence.write_json(output / "summary.json", summary)
@@ -557,7 +604,12 @@ def main() -> int:
     parser.add_argument("source", type=Path, help="directory holding the raw run directories")
     parser.add_argument("--evidence-root", type=Path, default=evidence.EVIDENCE_ROOT)
     parser.add_argument("--recorded-at", default=date.today().isoformat())
+    parser.add_argument("--superseded", type=Path,
+                        help="directory with the runs.csv and summary.json of an earlier measurement this one replaces")
+    parser.add_argument("--superseded-reason", help="why the earlier measurement was replaced")
     args = parser.parse_args()
+    if bool(args.superseded) != bool(args.superseded_reason):
+        parser.error("--superseded and --superseded-reason go together")
 
     source = args.source.resolve()
     runs, discarded = load_runs(source)
@@ -576,6 +628,9 @@ def main() -> int:
         harness_commit=harness_commit,
         code=evidence.code_records(MEASUREMENT_CODE, harness_commit),
         sources=sources,
+        superseded=(
+            {"directory": args.superseded.resolve(), "reason": args.superseded_reason} if args.superseded else None
+        ),
     )
     evidence.update_index(args.evidence_root, summary, generated_at=args.recorded_at)
 

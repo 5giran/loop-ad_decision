@@ -124,7 +124,7 @@ def run_cell(
 ) -> dict[str, object]:
     name = f"{endpoint}-c{vus:03d}"
     cell: dict[str, object] = {"endpoint": endpoint, "vus": vus, "name": name}
-    sampler = stack.start_connection_sampler(log=f"connections-{name}.log")
+    sampler = stack.start_connection_sampler(log=f"connections-{name}.log", pool_sessions=True)
     started_at = now()
     cell["startedAt"] = started_at
     try:
