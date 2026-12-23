@@ -3,9 +3,9 @@
 | 항목 | 내용 |
 |---|---|
 | 대상 독자 | 구현 개발자·에이전트, 리뷰어 |
-| 상태 | PR 0~3 Decision·Dashboard 구현/병합 완료 · 최신 dev 로컬 통합 완료 · 통합 최종 SHA Gate/consumer 재검증 대기 |
-| 기준 revision | origin/dev `dd55b38` + origin/integration/run-contract-gate `61f7e03` → 로컬 merge `004e3e7`; 직전 검증 producer `9ace3b6`; baseline `e1de8b2`; Contract `0ec2cef` |
-| 마지막 확인 | 2026-09-22 KST |
+| 상태 | PR 0~3 Decision·Dashboard 구현/병합 완료 · dev(#402)·main(#403) 병합 완료 · fork main `1de7934` producer Gate 재검증 PASS(E-19) · Dashboard consumer 재검증 미실행 |
+| 기준 revision | fork main `1de7934` (upstream main `39b7237` + fork PR #1·#2); 직전 검증 producer `9ace3b6`; baseline `e1de8b2`; Contract `0ec2cef` |
+| 마지막 확인 | 2026-12-23 KST |
 | Merge-safety verdict | 직전 PR 3 조합은 producer·consumer 검증 완료. 최신 dev 통합 후보는 최종 SHA Gate/consumer 재검증 전이며 dev PR·CI 판단은 후속 범위 |
 
 ## 1. 결정 요약
@@ -14,7 +14,7 @@
 
 PR 0 #394는 응답 전 commit을 보장하는 서비스 수정, PR 1 #395는 실제 DB 로컬 Gate, PR 2 #396은 같은 명령의 CI 연결로 개인 통합에 병합됐다. PR 2 제출 SHA의 로컬·CI 결과와 병합 revision은 [E-15](evidence-log.md#e-15-pr-2-ci-성공과-개인-통합-병합)에 구분해 기록한다.
 
-2026-09-19 후속을 **PR 3A — Decision 동시성·artifact**, **PR 3B — Dashboard 실제 consumer 검증**으로 나누고 두 저장소의 revision·결과를 **PR 3 milestone**으로 묶었다. Decision #397~#399와 Dashboard #246·#247이 병합됐고, 직전 고정 조합은 producer fixed/latest 각 21개·제어 54개와 consumer fixed/latest 각 34개·제어 23개를 통과했다. 2026-09-22에는 최신 `origin/dev@dd55b38`을 `origin/integration/run-contract-gate@61f7e03`에 로컬 병합해 `004e3e7` 후보를 만들었다. 이 최종 후보의 Gate·consumer 재실행과 dev PR·CI 판단은 별도 후속으로 남긴다. 구현 범위·선행 관계는 이 문서 21절, 합격 기준은 검증 명세의 PR 3 절이 기준이다.
+2026-09-19 후속을 **PR 3A — Decision 동시성·artifact**, **PR 3B — Dashboard 실제 consumer 검증**으로 나누고 두 저장소의 revision·결과를 **PR 3 milestone**으로 묶었다. Decision #397~#399와 Dashboard #246·#247이 병합됐고, 직전 고정 조합은 producer fixed/latest 각 21개·제어 54개와 consumer fixed/latest 각 34개·제어 23개를 통과했다. 2026-09-22에는 최신 `origin/dev@dd55b38`을 `origin/integration/run-contract-gate@61f7e03`에 로컬 병합해 `004e3e7` 후보를 만들었다. 이 후보는 upstream #402로 dev에, #403으로 main에 병합됐다. 병합 이후의 producer Gate 재실행은 E-19에 기록했고, Dashboard consumer 재실행은 하지 않았다. 구현 범위·선행 관계는 이 문서 21절, 합격 기준은 검증 명세의 PR 3 절이 기준이다.
 
 ## 2. 해결하려는 실제 문제와 코드 근거
 
@@ -67,7 +67,7 @@ PR 3B 구현 범위: 실제 Dashboard client·응답 변환·launch flow에 PR 3
 
 공통 비범위: 브라우저 전체 E2E, 배포 서버·ALB 검증, 실제 assignment 처리·start 상태 전이·발송, next-loop activation, ClickHouse·외부 AI, 분석/콘텐츠 생성 전체 파이프라인, 전체 migration·legacy 호환, 운영 데이터, 배포/branch protection 변경. PR 3B의 operation 호출 기록은 downstream 처리 성공의 증거가 아니다.
 
-직전 고정 revision 조합의 동시성·producer bundle과 Dashboard consumer 검증은 완료됐다. 다만 최신 dev 로컬 병합 후보 `004e3e7`은 아직 같은 Gate·consumer 조합을 재실행하지 않았으므로, 과거 PASS를 최종 통합 SHA의 결과로 재사용하지 않는다.
+직전 고정 revision 조합의 동시성·producer bundle과 Dashboard consumer 검증은 완료됐다. 통합 브랜치가 dev(#402)·main(#403)에 병합된 뒤에는 fork main `1de7934`에서 producer Gate만 다시 실행해 통과했다(E-19). Dashboard consumer는 그 revision으로 다시 실행하지 않았으므로, E-17의 consumer PASS를 이후 revision의 결과로 재사용하지 않는다.
 
 ## 7. Producer → row → consumer → Dashboard action
 
@@ -168,7 +168,7 @@ PR 2 변경: .github/workflows/run-contract-gate.yml. PR 3은 21절의 소유 �
 - 현재 문서 worktree: /Users/ran/loop-ad/loop-ad_decision-run-contract-gate.
 - 최종 Draft의 base: dev. main은 대상이 아니다.
 
-PR 0~3 Decision 변경은 개인 통합에 병합됐고 Dashboard #246·#247도 main에 병합됐다. 이후 최신 dev를 별도 worktree의 개인 통합 branch에 로컬 병합했다. 원래 main 작업 공간의 변경·untracked 파일은 옮기지 않으며, `004e3e7`의 재검증과 dev 제출은 별도 후속으로 수행한다.
+PR 0~3 Decision 변경은 개인 통합에 병합됐고 Dashboard #246·#247도 main에 병합됐다. 이후 최신 dev를 별도 worktree의 개인 통합 branch에 로컬 병합했다. 원래 main 작업 공간의 변경·untracked 파일은 옮기지 않았다. dev 제출은 upstream #402, main 반영은 #403으로 끝났고, 병합 이후의 producer Gate 재검증은 E-19에 기록했다.
 
 실제 원격 쓰기 전 repository·branch·commit 범위·diff/stat·정확한 파일을 검토하고 해당 작업 승인을 받는다. AGENTS.md, agent/, .codex/, .env, 출력물·캐시·개인 기록은 포함하지 않는다. 광범위한 git add를 사용하지 않는다.
 
@@ -292,7 +292,8 @@ Dashboard 최신 branch까지 추가하는 조합 검사는 PR 3 범위 밖이�
 - [x] 직전 검증 조합에서 latest lane을 필수 판정과 분리해 기록했다.
 - [x] Decision·Dashboard PR의 merge 상태와 실제 검증 SHA를 구분해 기록했다.
 - [x] 개발자 실행 안내·근거 대장·학습/포트폴리오의 완료 표현을 직전 검증 조합에 맞췄다.
-- [ ] 최신 dev 통합 후보 `004e3e7`에서 Gate와 Dashboard consumer를 같은 revision 조합으로 재검증한다.
+- [x] 병합 이후 revision(fork main `1de7934`)에서 producer Gate를 재검증한다. (E-19)
+- [ ] 같은 revision 조합으로 Dashboard consumer를 재검증한다. (미실행)
 - [ ] 최종 dev PR을 만들 경우 해당 checkout의 CI와 artifact를 별도 근거로 연결한다.
 
 직전 고정 조합은 두 PR의 fixed 검증과 revision 연결을 갖춰 `PR 3 verified`로 기록한다. merge 여부와 검증 여부는 별도 필드이며 verified를 dev merge 승인으로 해석하지 않는다. 최신 dev 통합으로 SHA가 바뀐 현재 후보는 재검증 전 상태로 별도 관리한다.
@@ -301,7 +302,7 @@ Dashboard 최신 branch까지 추가하는 조합 검사는 PR 3 범위 밖이�
 
 | 항목 | 계획 단계의 결론 |
 |---|---|
-| Verdict | 직전 producer `9ace3b6` + Dashboard `adb7d29` 조합은 verified; 최신 dev 통합 후보 `004e3e7`은 재검증 대기 |
+| Verdict | 직전 producer `9ace3b6` + Dashboard `adb7d29` 조합은 verified; 병합 이후 fork main `1de7934`은 producer Gate PASS(E-19), consumer 미실행 |
 | Affected Dashboard journey | run 생성 응답 수신 → 변환 → launch의 다음 operation 인자 확인; 실제 downstream 실행은 제외 |
 | Contract impact | 기존 run DTO·identity·DDL은 유지. 새 계약은 테스트용 producer bundle뿐이며 v1과 hash로 관리 |
 | Existing-data compatibility | 고정 baseline row → 후보 Decision 재사용 응답 → 후보 Dashboard client/변환/launch |

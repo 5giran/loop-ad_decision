@@ -3,13 +3,13 @@
 | 항목 | 내용 |
 |---|---|
 | 대상 독자 | 채용 담당자, 백엔드 면접관, 프로젝트 리뷰어 |
-| 상태 | PR 0~3 Decision·Dashboard 구현/병합 완료 · 최신 dev 로컬 통합 완료 · 통합 최종 SHA 재검증 대기 |
-| 기준 revision | 최신 로컬 merge `004e3e7` (`dd55b38` + `61f7e03`); 직전 검증 producer `9ace3b6` / Dashboard `adb7d29` / baseline `e1de8b2` / Contract `0ec2cef` |
-| 마지막 확인 | 2026-09-22 KST |
+| 상태 | PR 0~3 Decision·Dashboard 구현/병합 완료 · dev(#402)·main(#403) 병합 완료 · fork main `1de7934` producer Gate 재검증 PASS(E-19) · Dashboard consumer 재검증 미실행 |
+| 기준 revision | fork main `1de7934` (upstream main `39b7237` + fork PR #1·#2); 직전 검증 producer `9ace3b6` / Dashboard `adb7d29` / baseline `e1de8b2` / Contract `0ec2cef` |
+| 마지막 확인 | 2026-12-23 KST |
 
 ## 한 문장 설명
 
-LoopAd Decision의 run 생성 코드가 실제 PostgreSQL 계약에서도 같은 고객군 요청을 안전하게 재사용하고 실패 시 부분 데이터를 남기지 않는지 반복 확인하는 검증 도구를 구현했다. 같은 명령의 PR CI, 실제 DB 경합·원본 응답 bundle, Dashboard의 실제 client→공유 변환→launch 소비 검증까지 구현·병합했다. 직전 고정 revision 조합은 검증을 마쳤고, 최신 dev 로컬 통합 후보는 최종 SHA 재검증을 남겨 두었다.
+LoopAd Decision의 run 생성 코드가 실제 PostgreSQL 계약에서도 같은 고객군 요청을 안전하게 재사용하고 실패 시 부분 데이터를 남기지 않는지 반복 확인하는 검증 도구를 구현했다. 같은 명령의 PR CI, 실제 DB 경합·원본 응답 bundle, Dashboard의 실제 client→공유 변환→launch 소비 검증까지 구현·병합했다. 직전 고정 revision 조합은 검증을 마쳤다. 그 뒤 dev·main에 병합된 코드는 fork main `1de7934`에서 producer Gate만 다시 실행해 통과했고(E-19), Dashboard consumer는 다시 검증하지 않았다.
 
 초기 RCG-07에서 응답 전송 뒤 commit이 실패하는 결함을 재현했다. 별도 서비스 PR #394로 수정·개인 통합 병합한 뒤 고정·최신 lane 각각 17개, 제어 30개가 통과했다. 고정 baseline row 복원·재사용과 단일 실행 명령도 검증했다. 아래 수치는 커밋 전 로컬 후보의 결과다. 제출 commit의 clean 로컬·CI 근거는 E-15에 별도로 기록했다. 운영 효과는 측정하지 않았다.
 
@@ -49,7 +49,7 @@ LoopAd Decision의 run 생성 코드가 실제 PostgreSQL 계약에서도 같은
 
 | JD 관심사 | 이 과제의 증거 | 표현의 경계 |
 |---|---|---|
-| 안전한 개발 환경·자동화 도구 | 실제 DB 검증과 단일 명령·JSON/JUnit·실패/정리 제어 | producer·consumer 로컬/CI artifact 확인; 최신 통합 SHA 재검증은 별도 |
+| 안전한 개발 환경·자동화 도구 | 실제 DB 검증과 단일 명령·JSON/JUnit·실패/정리 제어 | producer·consumer 로컬/CI artifact 확인; 병합 이후 revision은 producer Gate만 재검증(E-19) |
 | 배포·모니터링·장애 대응 | 배포 전 계약 검증과 실패 원인 분리 | 운영 모니터링·실제 장애 대응 경험으로 바꾸지 않음 |
 | 기존 동작 분석·호환성 검증 | 기존 테스트 분석, baseline row와 후보 reader | 전체 legacy migration 수행 주장 제외 |
 | AI 코딩 도구 활용 | AI 변경을 사람의 명세와 deterministic assertion으로 검증하는 절차 | 도구를 만들기 전 생산성 향상 수치 주장 제외 |
@@ -81,7 +81,7 @@ LoopAd Decision의 run 생성 코드가 실제 PostgreSQL 계약에서도 같은
 - 실제 FastAPI·PostgreSQL 경계를 검증하는 Gate를 구현해 고정·최신 계약 각각 17개 DB 시나리오와 30개 제어 검사를 통과하고, commit 실패 후 HTTP 성공 응답이 전송되는 문제를 별도 서비스 PR로 수정.
 - 고정 baseline의 생성 전후 행과 expected 응답을 보존하고, canonical lifecycle 제약을 유지한 복원·후보 reader 재사용으로 한 baseline의 호환성을 검증.
 
-PR 2 CI와 PR 3 producer·consumer CI 결과를 확보했다. PR 3A의 동시성과 bundle, PR 3B의 실제 Dashboard client→공유 변환→launch 연결은 E-17의 명시적 revision 조합에 한해 설명할 수 있다. 장기 안정성·생산성 향상률·실제 downstream 실행·배포·운영 개선 수치는 주장하지 않는다. 최신 dev 통합 후보의 결과도 재실행 전에는 직전 PASS로 대신하지 않는다.
+PR 2 CI와 PR 3 producer·consumer CI 결과를 확보했다. PR 3A의 동시성과 bundle, PR 3B의 실제 Dashboard client→공유 변환→launch 연결은 E-17의 명시적 revision 조합에 한해 설명할 수 있다. 장기 안정성·생산성 향상률·실제 downstream 실행·배포·운영 개선 수치는 주장하지 않는다. 병합 이후 revision에 대해서는 E-19의 producer Gate 결과만 말하고, consumer 결과는 E-17의 revision 조합에 한정한다.
 
 ### 구현 완료 후에만 사용할 문장 틀
 
@@ -94,7 +94,7 @@ PR 3A 추가 근거: fixed/latest 각 21개·제어 54개, lane별 원본 응답
 
 ## 30초 설명 — producer·consumer 경계 검증 완료
 
-“광고 실험을 시작하는 API에서 같은 요청을 다시 보내도 실험이 중복되지 않고, 실패하면 데이터가 반쯤 남지 않아야 합니다. 기존 테스트가 실제 DB의 commit까지 확인하는지 조사했고, 그 경계를 반복 검증하는 도구를 설계했습니다. 실제 DB 검증을 시작하자 commit이 실패해도 HTTP 성공 응답이 먼저 나가는 문제가 재현돼 별도 서비스 PR로 수정했습니다. 이후 기존 행 호환성, 실제 DB lock 경합과 rollback, 원본 응답 bundle을 검증했고, Dashboard의 실제 client·공유 변환·launch가 그 bundle을 소비하는 경계까지 CI로 연결했습니다. 최신 dev 통합 후보는 같은 검증을 최종 SHA에서 다시 실행한 뒤 제출 여부를 판단합니다.”
+“광고 실험을 시작하는 API에서 같은 요청을 다시 보내도 실험이 중복되지 않고, 실패하면 데이터가 반쯤 남지 않아야 합니다. 기존 테스트가 실제 DB의 commit까지 확인하는지 조사했고, 그 경계를 반복 검증하는 도구를 설계했습니다. 실제 DB 검증을 시작하자 commit이 실패해도 HTTP 성공 응답이 먼저 나가는 문제가 재현돼 별도 서비스 PR로 수정했습니다. 이후 기존 행 호환성, 실제 DB lock 경합과 rollback, 원본 응답 bundle을 검증했고, Dashboard의 실제 client·공유 변환·launch가 그 bundle을 소비하는 경계까지 CI로 연결했습니다. dev와 main에 병합된 뒤의 코드에서도 같은 Gate를 다시 실행해 통과를 확인했습니다.”
 
 ## 3분 기술 설명의 순서
 

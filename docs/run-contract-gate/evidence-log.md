@@ -3,9 +3,9 @@
 | 항목 | 내용 |
 |---|---|
 | 대상 독자 | 구현자, 리뷰어, 포트폴리오 작성자 |
-| 상태 | Decision #394~#399 통합 병합 · Dashboard #246/#247 main 병합 · 최신 dev 로컬 통합 완료 · 최종 SHA 재검증 대기 |
-| 기준 revision | 최신 로컬 merge `004e3e7` (`origin/dev@dd55b38` + `origin/integration/run-contract-gate@61f7e03`); 직전 검증 producer `9ace3b6` → Dashboard main `adb7d29`; 상세 SHA·hash는 E-17 참조 |
-| 마지막 확인 | 2026-09-22 KST |
+| 상태 | Decision #394~#399 통합 병합 · Dashboard #246/#247 main 병합 · dev(#402)·main(#403) 병합 완료 · fork main `1de7934` producer Gate 재검증 PASS(E-19) · Dashboard consumer 재검증 미실행 |
+| 기준 revision | fork main `1de7934` (upstream main `39b7237` + fork PR #1·#2); 직전 검증 producer `9ace3b6` → Dashboard main `adb7d29`; 상세 SHA·hash는 E-17 참조 |
+| 마지막 확인 | 2026-12-23 KST |
 
 ## 기록 규칙
 
@@ -589,3 +589,24 @@ Dashboard의 실제 client → 추출된 공유 변환 → 실제 `launchPromoti
 | 미실행 | `004e3e7` 기준 전체 Gate, Dashboard consumer, dev PR CI |
 
 직전 producer `9ace3b6`과 Dashboard main `adb7d29`의 PASS는 E-17의 고정 revision 조합에 대한 근거다. 이를 `004e3e7`의 실행 결과로 재사용하지 않는다. 최신 통합 후보의 Gate·consumer 재실행, artifact 연결, dev PR/CI 판단은 사용자가 분리한 후속 계획에서 수행한다. `AGENTS.md`와 `agent/`는 로컬 전용 컨텍스트로 계속 제외한다.
+
+## E-19: fork main의 producer Gate 재검증 (2026-12-23 KST)
+
+E-18이 미실행으로 남긴 "병합 이후 revision의 Gate 재실행"을 기록한다. 통합 브랜치는 upstream PR #402로 dev에, #403으로 main에 병합됐다. 이 항목의 검사 대상은 그 뒤의 fork(`5giran/loop-ad_decision`) `main`이다. fork PR #1·#2는 워크플로, `.gitignore`, README, `pyproject.toml`의 lint 설정만 바꿨고 `app/`은 바꾸지 않았다.
+
+| 항목 | 실제 확인 값 |
+| --- | --- |
+| upstream #402 (dev) | 2026-09-22 병합, head `4ee89c5`, merge `5a04718`; PR CI `Fixed contract (required)` SUCCESS |
+| upstream #403 (main) | 2026-09-22 병합, merge `eb56b1d`; 당시 워크플로가 main 대상 PR에서 실행되지 않아 check 없음 |
+| 검사 대상 | fork main `1de7934`, `candidate_dirty=false`; upstream main `39b7237`(#404 포함) + fork PR #1·#2 |
+| 로컬 실행 | `./scripts/run-contract-gate.sh` exit 0, `status=PASS`; Gate 기록 39초, host 측정 41.4초; Linux/arm64 컨테이너 |
+| fixed | Contract `0ec2cef`, 21개 수집, 실패·누락·incomplete 0, 7.375초 |
+| latest | 실행 시점의 Contract main도 `0ec2cef`로 해석됨; 21개 수집 PASS, 6.768초 |
+| controls | 54개 수집 PASS, 9.117초 |
+| consumer bundle | fixed·latest 각 원본 응답 12개 `VERIFIED`; manifest sha256 fixed `8cbbf39c98ec…`, latest `98479f9b0bc4…` |
+| 입력 증거 | `source_sha256=61385fae206c…`, lock `afe3c9a58dd7…`, baseline producer `e1de8b2`, DDL sha256 `bad4948fe474…`, PostgreSQL image digest `a132765ec351…` |
+| 정리 | `cleanup_ok=true`; 실행 후 Gate label이 붙은 container 0개 확인 |
+| fork CI | PR #1 run `51260408738`(head `493bd2a`), PR #2 run `51261551221`(head `25e7dde`) 모두 `Fixed contract (required)` success; #2에서 required·latest-warning artifact 2개 업로드 확인 |
+| 미실행 | Dashboard consumer(RCC) 재검증, 운영 pool·부하·배포 smoke |
+
+latest lane은 fixed와 같은 Contract SHA를 가리켰다. 따라서 이번 실행은 외부 DDL 변화에 대한 추가 근거가 아니며, 병합 이후 코드가 고정 Contract에서 같은 21개 시나리오와 54개 제어 검사를 통과한다는 것만 보여준다. Dashboard consumer는 다른 저장소의 작업이라 이번에 다시 실행하지 않았다. E-17의 consumer PASS는 그 항목의 revision 조합에 한정한다.
