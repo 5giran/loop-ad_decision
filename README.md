@@ -1,5 +1,7 @@
 # loop-ad Decision API
 
+**포트폴리오 fork 안내:** 이 저장소는 크래프톤 정글 팀 프로젝트 [krafton-jungle-project-4team/loop-ad_decision](https://github.com/krafton-jungle-project-4team/loop-ad_decision)의 fork입니다. fork 이후에 추가한 변경은 이 저장소의 [병합된 PR 목록](https://github.com/5giran/loop-ad_decision/pulls?q=is%3Apr+is%3Amerged)에서 확인할 수 있습니다.
+
 > 고객군 분석부터 콘텐츠 생성, 실험 배정, 성과 평가, 다음 실험까지 연결하는 AI 마케팅 의사결정 서비스
 
 `loop-ad Decision`은 숙박 탐색, 클릭, 예약 데이터를 바탕으로 고객군을 분석하고 콘텐츠를 생성하는 AI 마케팅 의사결정 서비스입니다. 실험 배정과 성과 평가는 API와 배치 작업으로 처리합니다. 의사결정 결과를 미리 계산해 저장하므로 광고 노출 시점에는 Decision API를 호출하지 않고 Dashboard가 저장된 결과를 조회합니다.
