@@ -21,6 +21,12 @@ dev = [
     "pyarrow>=18.0.0,<22.0.0",
     "pytest>=8.0.0",
 ]
+# CI-only tools. Kept out of "dev" because the Run Contract Gate runner lock
+# (tools/run_contract_gate/requirements.lock) must cover every "dev" requirement.
+ci = [
+    "pytest-cov>=5.0.0",
+    "ruff>=0.17.0,<0.18.0",
+]
 
 [build-system]
 requires = ["setuptools>=69.0.0", "wheel"]
@@ -37,3 +43,37 @@ exclude = ["agent*", "tests*"]
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py311"
+
+[tool.ruff.lint]
+# Correctness rules only: syntax errors and pyflakes. No formatter and no style
+# rules, so adopting the linter does not rewrite existing code.
+select = ["E9", "F"]
+
+[tool.ruff.lint.per-file-ignores]
+# Violations that existed before the lint job was added. They are pinned per
+# file instead of fixed because the code is either a teammate's module, a
+# hash-locked measurement or Gate source, or an import that tests reuse through
+# this module. New files and every other rule in these files are still checked.
+"app/analysis/report_generator.py" = ["F841"]
+"app/decision/assignment_service.py" = ["F401"]
+"app/decision/service.py" = ["F841"]
+"app/internal/user_behavior_vector_search_sync.py" = ["F401"]
+"offline_evaluation/ann_search_cohort.py" = ["F401"]
+"offline_evaluation/ann_search_goal3.py" = ["F401"]
+"offline_evaluation/ann_search_goal3_artifacts.py" = ["F401", "F841"]
+"offline_evaluation/ann_search_scale_artifacts.py" = ["F401"]
+"offline_evaluation/ann_search_scale_series.py" = ["F401"]
+"offline_evaluation/expedia_backtest.py" = ["F401", "F811"]
+"scripts/analyze_ann_scale_goal1.py" = ["F401"]
+"scripts/discover_ann_scale_scenarios.py" = ["F401"]
+"scripts/run_ann_scale_goal1_measurements.py" = ["F401"]
+"scripts/run_ann_scale_goal2.py" = ["F841"]
+"scripts/run_ann_scale_goal3.py" = ["F401", "F841"]
+"tests/run_contract_gate/test_runner_control.py" = ["F401"]
+"tests/test_ann_search_scale_series.py" = ["F401"]
+"tests/test_audience_exclusions.py" = ["F401"]
+"tests/test_segment_suggester.py" = ["F401"]
+"tools/run_contract_gate/finalize.py" = ["F401"]
