@@ -4,6 +4,7 @@ from collections.abc import Iterator
 from json import JSONDecodeError
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from psycopg import IntegrityError, errors
@@ -466,7 +467,12 @@ async def create_promotion_run(
 ) -> RunCreateResponse:
     run_request = await _parse_run_create_request(request)
     try:
-        return promotion_run_service.create_run(
+        # Service calls block on PostgreSQL and ClickHouse and can run for a
+        # long time. Every endpoint in this module hands them to the thread
+        # pool so the single event loop keeps serving other requests,
+        # including the /health check the load balancer relies on.
+        return await run_in_threadpool(
+            promotion_run_service.create_run,
             promotion_id=promotion_id,
             request=run_request,
         )
@@ -508,7 +514,8 @@ async def build_segment_assignments(
 ) -> SegmentAssignmentBuildResponse:
     build_request = await _parse_segment_assignment_build_request(request)
     try:
-        return segment_assignment_service.build_assignments(
+        return await run_in_threadpool(
+            segment_assignment_service.build_assignments,
             promotion_run_id=promotion_run_id,
             request=build_request,
         )
@@ -558,7 +565,8 @@ async def evaluate_promotion_run(
 ) -> PromotionRunEvaluateResponse:
     evaluate_request = await _parse_promotion_run_evaluate_request(request)
     try:
-        return promotion_run_evaluation_service.evaluate(
+        return await run_in_threadpool(
+            promotion_run_evaluation_service.evaluate,
             promotion_run_id=promotion_run_id,
             request=evaluate_request,
         )
@@ -592,7 +600,8 @@ async def create_next_loop(
 ) -> NextLoopResponse | JSONResponse:
     next_loop_request = await _parse_next_loop_request(request)
     try:
-        return next_loop_service.create_next_loop(
+        return await run_in_threadpool(
+            next_loop_service.create_next_loop,
             promotion_run_id=promotion_run_id,
             request=next_loop_request,
         )
@@ -666,7 +675,8 @@ async def evaluate_ad_experiment(
 ) -> AdExperimentEvaluateResponse:
     evaluate_request = await _parse_ad_experiment_evaluate_request(request)
     try:
-        return ad_experiment_evaluation_service.evaluate(
+        return await run_in_threadpool(
+            ad_experiment_evaluation_service.evaluate,
             ad_experiment_id=ad_experiment_id,
             request=evaluate_request,
         )
