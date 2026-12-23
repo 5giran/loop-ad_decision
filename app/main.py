@@ -97,8 +97,10 @@ def create_app(*, settings: Settings | None = None) -> FastAPI:
             headers={"Retry-After": "1"},
         )
 
+    # async on purpose: a plain function would queue for a worker thread, and
+    # the load balancer's health check must not wait behind slow requests.
     @app.get("/health", tags=["system"])
-    def health() -> dict[str, str]:
+    async def health() -> dict[str, str]:
         resolved_settings = _get_or_load_settings(app)
         return {
             "status": "ok",
