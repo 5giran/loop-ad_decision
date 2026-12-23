@@ -19,7 +19,10 @@ postgres-1  | 2026-12-23 12:00:30.008 UTC [61] LOG:  connection authorized: user
 postgres-1  | 2026-12-23 12:00:30.009 UTC [60] LOG:  statement: BEGIN
 postgres-1  | 2026-12-23 12:00:30.010 UTC [60] LOG:  statement: UPDATE content_generation_jobs SET lease_owner = $1
 postgres-1  | 	WHERE job_id = (SELECT job_id FROM content_generation_jobs LIMIT 1)
-postgres-1  | 2026-12-23 12:00:30.011 UTC [61] LOG:  execute <unnamed>: SELECT job_id FROM content_generation_jobs WHERE lease_expires_at < now()
+postgres-1  | 2026-12-23 12:00:30.011 UTC [61] LOG:  execute <unnamed>: 
+postgres-1  | 	        SELECT job_id
+postgres-1  | 	        FROM content_generation_jobs WHERE lease_expires_at < now()
+postgres-1  | 2026-12-23 12:00:30.012 UTC [61] DETAIL:  parameters: $1 = 'worker'
 postgres-1  | 2026-12-23 12:00:30.020 UTC [60] LOG:  disconnection: session time: 0:00:00.020 user=loopad database=loopad host=172.18.0.5 port=40010
 postgres-1  | 2026-12-23 12:00:30.030 UTC [61] LOG:  disconnection: session time: 0:00:00.026 user=loopad database=loopad host=172.18.0.5 port=40011
 postgres-1  | 2026-12-23 12:00:40.000 UTC [60] LOG:  connection received: host=[local]
@@ -48,17 +51,31 @@ def test_sessions_are_read_with_who_opened_them_and_for_how_long():
 def test_a_session_is_described_by_its_first_statement_that_is_not_transaction_control():
     sessions = diagnosis.parse_sessions(LOG)
 
-    assert sessions[1]["statement"] == "UPDATE content_generation_jobs SET lease_owner = $1"
+    # A statement written over several lines is read as one, whether or not it starts on the first.
+    assert sessions[1]["statement"] == (
+        "UPDATE content_generation_jobs SET lease_owner = $1 "
+        "WHERE job_id = (SELECT job_id FROM content_generation_jobs LIMIT 1)"
+    )
     assert sessions[2]["statement"] == "SELECT job_id FROM content_generation_jobs WHERE lease_expires_at < now()"
     assert sessions[0]["statement"] is None
+
+
+def test_a_long_statement_is_cut_short():
+    log = (
+        "postgres-1  | 2026-12-23 12:00:30.000 UTC [60] LOG:  connection received: host=172.18.0.5 port=40010\n"
+        "postgres-1  | 2026-12-23 12:00:30.010 UTC [60] LOG:  statement: SELECT " + "column_name, " * 40 + "1\n"
+    )
+
+    (session,) = diagnosis.parse_sessions(log)
+
+    assert len(session["statement"]) == diagnosis.STATEMENT_LIMIT
+    assert session["statement"].endswith("...")
 
 
 def test_a_reused_process_id_is_a_new_session():
     sessions = diagnosis.parse_sessions(LOG)
 
-    assert [item["statement"] for item in sessions if item["pid"] == 60] == [
-        "UPDATE content_generation_jobs SET lease_owner = $1", "SELECT 1",
-    ]
+    assert [item["statement"].split()[0] for item in sessions if item["pid"] == 60] == ["UPDATE", "SELECT"]
 
 
 def test_background_sessions_are_those_of_the_api_that_the_pool_did_not_open():
@@ -92,6 +109,7 @@ def test_the_report_groups_background_sessions_that_were_opened_together():
     lines = report.splitlines()
     table = lines[lines.index("opened_at_s\tsession_ms\tapplication\tfirst_statement") + 1:]
     assert table == [
-        "0.000\t20\t-\tUPDATE content_generation_jobs SET lease_owner = $1",
+        "0.000\t20\t-\tUPDATE content_generation_jobs SET lease_owner = $1 "
+        "WHERE job_id = (SELECT job_id FROM content_generation_jobs LIMIT 1)",
         "0.004\t26\t-\tSELECT job_id FROM content_generation_jobs WHERE lease_expires_at < now()",
     ]

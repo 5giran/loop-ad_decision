@@ -653,3 +653,24 @@ def test_a_replaced_measurement_edited_after_the_fact_is_rejected(tmp_path: Path
 def test_without_a_replaced_measurement_nothing_is_said_about_one(tree: Path):
     assert "supersededMeasurement" not in _summary(tree)
     assert not (tree / "experiments" / EXPERIMENT / "superseded-runs.csv").exists()
+
+
+def test_a_diagnosis_is_kept_with_the_results_and_protected_by_its_hash(tmp_path: Path):
+    captured = tmp_path / "background-connections.txt"
+    captured.write_text("background sessions opened: 12\n")
+    root = tmp_path / "evidence"
+    experiment = root / "experiments" / EXPERIMENT
+    summary = pool.write_evidence(
+        experiment, _runs(), invalid=[], environment=None, recorded_at="2026-12-24",
+        harness_commit=None, code=[], sources=[], diagnosis=captured,
+    )
+    (experiment / "report.md").write_text("# report\n")
+    evidence.update_index(root, summary, generated_at="2026-12-24")
+
+    kept = experiment / "background-connections-diagnosis.txt"
+    assert kept.read_text() == "background sessions opened: 12\n"
+    assert [item["path"] for item in summary["derivedEvidence"]] == ["runs.csv", "background-connections-diagnosis.txt"]
+    assert summary["status"] == "passed"  # the diagnosis does not enter the decision
+
+    kept.write_text("background sessions opened: 0\n")
+    _rejected(root, "derived evidence changed after the summary was written: background-connections-diagnosis.txt")

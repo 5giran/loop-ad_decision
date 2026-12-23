@@ -9,6 +9,10 @@ the experiment's evidence directory:
   superseded-runs.csv  only with --superseded: the table of an earlier
                        measurement that was replaced, kept for the record and
                        not used for the decision
+  background-connections-diagnosis.txt
+                       only with --diagnosis: a copy of what
+                       diagnose_background_connections.py wrote, not used for
+                       the decision
 
 It also updates evidence/experiment-index.json.
 
@@ -82,6 +86,7 @@ MEASUREMENT_CODE = [
 RUN_FILES = ("run.json", "seed.log", "prepare.log", "compose-up.log")
 CELL_FILES = ("points-{name}.json.gz", "k6-{name}.log", "api-{name}.log", "connections-{name}.log")
 SUPERSEDED_NAME = "superseded-runs.csv"
+DIAGNOSIS_NAME = "background-connections-diagnosis.txt"
 
 _LOG_PREFIX = re.compile(r"^[\w.-]+\s+\| ?")
 _POOL_SAMPLE_LINE = re.compile(r"^\d+(\.\d+)?(,\d+){4}$")
@@ -491,13 +496,15 @@ def write_evidence(
     code: list[dict],
     sources: list[dict],
     superseded: dict | None = None,
+    diagnosis: Path | None = None,
 ) -> dict:
     """Write runs.csv and summary.json for one set of runs; return the summary.
 
-    superseded describes an earlier measurement that this one replaces:
-    `directory`, holding the runs.csv and summary.json its analysis wrote, and
-    `reason`. Its table is kept and its verdict recorded; neither enters the
-    decision.
+    Two optional inputs are kept with the results and never enter the
+    decision. superseded describes an earlier measurement that this one
+    replaces: `directory`, holding the runs.csv and summary.json its analysis
+    wrote, and `reason`. diagnosis is a captured background-connection
+    diagnosis.
     """
     ordered = _in_report_order(runs)
     output.mkdir(parents=True, exist_ok=True)
@@ -521,6 +528,9 @@ def write_evidence(
             "decision": earlier["decision"],
             "reason": superseded["reason"],
         }
+    if diagnosis is not None:
+        shutil.copyfile(diagnosis, output / DIAGNOSIS_NAME)
+        derived.append(output / DIAGNOSIS_NAME)
 
     grouped: dict[str, dict] = {}
     for run in ordered:
@@ -607,6 +617,8 @@ def main() -> int:
     parser.add_argument("--superseded", type=Path,
                         help="directory with the runs.csv and summary.json of an earlier measurement this one replaces")
     parser.add_argument("--superseded-reason", help="why the earlier measurement was replaced")
+    parser.add_argument("--diagnosis", type=Path,
+                        help="background-connections.txt written by diagnose_background_connections.py")
     args = parser.parse_args()
     if bool(args.superseded) != bool(args.superseded_reason):
         parser.error("--superseded and --superseded-reason go together")
@@ -618,6 +630,10 @@ def main() -> int:
     sources = [evidence.file_record(source / "environment.json", root=evidence.ROOT)]
     for run in [*runs, *discarded]:
         sources += [evidence.file_record(path, root=evidence.ROOT) for path in source_files(run)]
+
+    diagnosis = args.diagnosis.resolve() if args.diagnosis else None
+    if diagnosis is not None:
+        sources.append(evidence.file_record(diagnosis, root=evidence.ROOT))
 
     summary = write_evidence(
         args.evidence_root / "experiments" / EXPERIMENT_ID,
@@ -631,6 +647,7 @@ def main() -> int:
         superseded=(
             {"directory": args.superseded.resolve(), "reason": args.superseded_reason} if args.superseded else None
         ),
+        diagnosis=diagnosis,
     )
     evidence.update_index(args.evidence_root, summary, generated_at=args.recorded_at)
 

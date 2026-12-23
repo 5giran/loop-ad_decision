@@ -35,6 +35,8 @@ _AUTHORIZED = re.compile(r"^connection authorized: user=\S+ database=\S+(?: appl
 _STATEMENT = re.compile(r"^(?:statement|execute [^:]+): (.*)$")
 _TRANSACTION_CONTROL = re.compile(r"^(BEGIN|COMMIT|ROLLBACK|START TRANSACTION)\b", re.IGNORECASE)
 START_LIMIT_SECONDS = 120
+# A statement is shown up to this many characters.
+STATEMENT_LIMIT = 160
 
 
 def parse_sessions(log: str) -> list[dict]:
@@ -47,8 +49,15 @@ def parse_sessions(log: str) -> list[dict]:
     """
     sessions: list[dict] = []
     current: dict[int, dict] = {}
+    # The session whose statement the lines that follow continue, if any.
+    continued: dict | None = None
     for raw in log.splitlines():
-        match = _LINE.match(_PREFIX.sub("", raw, count=1))
+        text = _PREFIX.sub("", raw, count=1)
+        if continued is not None and text.startswith("\t"):
+            continued["statement"] = _shown(f"{continued['statement']} {text}")
+            continue
+        continued = None
+        match = _LINE.match(text)
         if not match:
             continue
         moment = datetime.strptime(match.group(1), "%Y-%m-%d %H:%M:%S.%f").replace(tzinfo=UTC).timestamp()
@@ -70,11 +79,18 @@ def parse_sessions(log: str) -> list[dict]:
             session["application"] = authorized.group(1)
         elif statement:
             if session["statement"] is None and not _TRANSACTION_CONTROL.match(statement.group(1)):
-                session["statement"] = statement.group(1)
+                session["statement"] = _shown(statement.group(1))
+                continued = session
         elif message.startswith("disconnection:"):
             session["closed"] = moment
             del current[pid]
     return sessions
+
+
+def _shown(statement: str) -> str:
+    """A statement on one line, cut short if it is long."""
+    text = " ".join(statement.split())
+    return text if len(text) <= STATEMENT_LIMIT else text[: STATEMENT_LIMIT - 3] + "..."
 
 
 def background_sessions(sessions: list[dict], *, pool_name: str) -> list[dict]:
