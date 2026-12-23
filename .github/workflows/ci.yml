@@ -77,3 +77,33 @@ jobs:
               coverage report --format=markdown | sed -n '1,2p;$p'
             } >> "$GITHUB_STEP_SUMMARY"
           fi
+
+  demo:
+    name: Demo stack smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Starts PostgreSQL, ClickHouse and the API from compose.demo.yml and
+      # walks run creation -> assignment -> evaluation against them. The
+      # stack uses placeholder values only, so the job needs no secret.
+      - name: Start the demo stack
+        run: make demo-up
+
+      - name: Seed synthetic data
+        run: make demo-seed
+
+      - name: Walk through the Decision lifecycle
+        run: make demo-walkthrough
+
+      - name: Show container logs on failure
+        if: ${{ failure() }}
+        run: docker compose -f compose.demo.yml logs --no-color --tail 200
+
+      - name: Stop the demo stack
+        if: ${{ always() }}
+        run: make demo-down

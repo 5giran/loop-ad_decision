@@ -1,0 +1,124 @@
+# Self-contained demo stack: PostgreSQL, ClickHouse and the Decision API.
+#
+# No API key, cloud account or host database is needed. The contract-schema
+# service downloads the pinned contract schemas into Docker volumes before
+# the databases start, so nothing is written into the working tree.
+# Everything here is disposable: make demo-down removes the containers,
+# the schemas and the data.
+name: loopad-decision-demo
+
+x-decision-env: &decision-env
+  LOOPAD_ENV: local
+  LOOPAD_SERVICE_ID: decision-api
+  PORT: "8080"
+  LOOPAD_INTERNAL_API_KEY: demo-internal-key
+  LOOPAD_AURORA_HOST: postgres
+  LOOPAD_AURORA_PORT: "5432"
+  LOOPAD_AURORA_DATABASE: loopad
+  LOOPAD_AURORA_USERNAME: loopad
+  LOOPAD_AURORA_PASSWORD: loopad
+  LOOPAD_CLICKHOUSE_URL: http://clickhouse:8123
+  LOOPAD_CLICKHOUSE_DATABASE: loopad
+  LOOPAD_CLICKHOUSE_USERNAME: loopad_app
+  LOOPAD_CLICKHOUSE_PASSWORD: loopad_local_password
+  # Content generation is outside the demo, so these are placeholders that
+  # only satisfy the startup configuration check. They are not credentials.
+  LOOPAD_DATA_STORAGE_BUCKET: demo-unused-bucket
+  LOOPAD_GENAI_ASSETS_BASE_PREFIX: genai/
+  LOOPAD_OPENAI_API_KEY: demo-unused
+  LOOPAD_GEMINI_API_KEY: demo-unused
+  # Needed only for the randomized_holdout experiment design shown in the walkthrough.
+  SEGMENT_HOLDOUT_RANDOMIZATION_SALT: demo-holdout-salt
+
+services:
+  contract-schema:
+    # One-shot: fetch and SHA-256 verify the schemas (scripts/demo/fetch_contract_schema.py).
+    # Same base image as the API's Dockerfile, so no extra image is pulled.
+    image: python:3.12-slim
+    command: ["python", "/demo/fetch_contract_schema.py", "/contract"]
+    volumes:
+      - ./scripts/demo/fetch_contract_schema.py:/demo/fetch_contract_schema.py:ro
+      - contract-postgres:/contract/postgres
+      - contract-clickhouse:/contract/clickhouse
+
+  postgres:
+    # Same image digest the Run Contract Gate uses.
+    image: pgvector/pgvector:0.8.0-pg16@sha256:a132765ec351c65111b5b675928a3a0515a466a40f97277329db8b8209ad8bc9
+    environment:
+      POSTGRES_DB: loopad
+      POSTGRES_USER: loopad
+      POSTGRES_PASSWORD: loopad
+    volumes:
+      - contract-postgres:/docker-entrypoint-initdb.d:ro
+    depends_on:
+      contract-schema:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U loopad -d loopad"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  clickhouse:
+    # Same version the contract repository's own compose file uses.
+    image: clickhouse/clickhouse-server:26.3.13.31
+    environment:
+      CLICKHOUSE_DB: loopad
+      CLICKHOUSE_USER: loopad_app
+      CLICKHOUSE_PASSWORD: loopad_local_password
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    volumes:
+      - contract-clickhouse:/docker-entrypoint-initdb.d:ro
+    depends_on:
+      contract-schema:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "clickhouse-client --user loopad_app --password loopad_local_password --query 'EXISTS TABLE loopad.raw_events' | grep -q 1"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
+  decision-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: loopad-decision-api:demo
+    environment: *decision-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+    ports:
+      - "8082:8080"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)"
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  # One-off runner for the seed and walkthrough scripts. It reuses the API
+  # image, so the host needs only Docker.
+  demo-tools:
+    image: loopad-decision-api:demo
+    profiles: ["tools"]
+    environment:
+      <<: *decision-env
+      DEMO_API_URL: http://decision-api:8080
+    volumes:
+      - ./scripts/demo:/app/scripts/demo:ro
+    depends_on:
+      decision-api:
+        condition: service_healthy
+
+volumes:
+  contract-postgres:
+  contract-clickhouse:
