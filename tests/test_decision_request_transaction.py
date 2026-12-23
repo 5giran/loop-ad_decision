@@ -10,7 +10,6 @@ has the thread it needs to finish.
 from __future__ import annotations
 
 import queue
-import threading
 import time
 from types import SimpleNamespace
 
@@ -58,7 +57,6 @@ class RecordingPool:
         self._wait_seconds = wait_seconds
         self.taken = 0
         self.returned = 0
-        self.taken_by_threads: list[int] = []
 
     def getconn(self) -> RecordingConnection:
         try:
@@ -66,7 +64,6 @@ class RecordingPool:
         except queue.Empty as exc:
             raise TimeoutError("no pooled connection became free") from exc
         self.taken += 1
-        self.taken_by_threads.append(threading.get_ident())
         return connection
 
     def putconn(self, connection: RecordingConnection) -> None:
@@ -207,21 +204,24 @@ def test_the_pool_is_not_asked_for_work_that_never_touches_the_database():
 HOLD_SECONDS = 0.05
 
 
-def _app_using(pool: RecordingPool) -> tuple[FastAPI, dict[str, list[int]]]:
+def _app_using(pool: RecordingPool) -> tuple[FastAPI, list[int]]:
     """An endpoint wired like the Decision endpoints: a dependency owns the
-    transaction, the blocking work runs on a worker thread."""
+    transaction, the blocking work runs on a worker thread.
+
+    Also returns how many connections had been taken from the pool each time
+    the work started.
+    """
     app = FastAPI()
     app.state.settings = _settings()
     app.state.decision_postgres_pool = pool
-    threads: dict[str, list[int]] = {"dependency": [], "work": []}
+    taken_when_work_started: list[int] = []
 
     def transaction(request: Request):
-        threads["dependency"].append(threading.get_ident())
         with router._request_transaction(request) as connection:
             yield connection
 
     def work(connection) -> None:
-        threads["work"].append(threading.get_ident())
+        taken_when_work_started.append(pool.taken)
         connection.cursor()
         time.sleep(HOLD_SECONDS)
 
@@ -230,7 +230,7 @@ def _app_using(pool: RecordingPool) -> tuple[FastAPI, dict[str, list[int]]]:
         await run_in_threadpool(work, connection)
         return {"done": True}
 
-    return app, threads
+    return app, taken_when_work_started
 
 
 async def _post_concurrently(app: FastAPI, count: int, *, worker_threads: int) -> tuple[list[int], float]:
@@ -249,14 +249,16 @@ async def _post_concurrently(app: FastAPI, count: int, *, worker_threads: int) -
         return statuses, time.monotonic() - started
 
 
-def test_the_connection_is_taken_on_the_thread_that_does_the_work():
+def test_the_connection_is_not_taken_until_the_work_asks_for_it():
     pool = RecordingPool()
-    app, threads = _app_using(pool)
+    app, taken_when_work_started = _app_using(pool)
 
     statuses, _ = anyio.run(lambda: _post_concurrently(app, 1, worker_threads=4))
 
     assert statuses == [200]
-    assert pool.taken_by_threads == threads["work"]
+    # Resolving the dependency took nothing; the work's first query did.
+    assert taken_when_work_started == [0]
+    assert (pool.taken, pool.returned) == (1, 1)
 
 
 def test_requests_waiting_for_a_connection_do_not_starve_the_request_that_holds_it():
