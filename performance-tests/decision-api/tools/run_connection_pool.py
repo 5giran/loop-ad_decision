@@ -135,8 +135,7 @@ def run_cell(
             log=f"k6-{name}.log",
         )
     finally:
-        sampler.terminate()
-        sampler.wait(timeout=30)
+        stack.stop_connection_sampler(sampler)
     cell["finishedAt"] = now()
     stack.save_api_logs(log=f"api-{name}.log", since=started_at.replace("+00:00", "Z"))
     cell["apiContainer"] = stack.api_container_state()
