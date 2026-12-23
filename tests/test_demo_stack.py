@@ -84,6 +84,30 @@ def test_split_users_assigns_every_user_to_exactly_one_segment():
     assert max(split.values()) - min(split.values()) <= 1
 
 
+def test_first_promotion_keeps_the_ids_the_walkthrough_uses():
+    first = seed.promotion_ids(1)
+
+    assert first.promotion == seed.PROMOTION == "demo_promotion"
+    assert first.segments == seed.SEGMENTS
+
+
+def test_additional_promotions_share_no_id_with_each_other():
+    promotions = [seed.promotion_ids(index) for index in range(1, 6)]
+    ids = [
+        value
+        for promotion in promotions
+        for value in (
+            promotion.promotion,
+            promotion.source_analysis,
+            promotion.analysis,
+            promotion.generation,
+            *promotion.segments,
+        )
+    ]
+
+    assert len(set(ids)) == len(ids)
+
+
 def test_seeded_user_ids_sort_in_rank_order():
     ids = [seed.user_id("demo_segment_a", rank) for rank in (1, 2, 10, 100, 1_000_000)]
 

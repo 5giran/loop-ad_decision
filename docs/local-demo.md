@@ -107,6 +107,14 @@ make demo-seed USERS=100000
 
 seed는 프로젝트가 이미 있으면 아무것도 하지 않으므로, 규모를 바꾸려면 `make demo-down`으로 먼저 지웁니다. 사용자는 세 고객군에 고르게 나뉘고 walkthrough는 그중 두 고객군을 씁니다.
 
+사용자가 수만 명을 넘으면 `SEED_ARGS=--fast-load`를 붙입니다.
+
+```bash
+make demo-seed USERS=100000 SEED_ARGS=--fast-load
+```
+
+계약 스키마는 최종 고객군 스냅샷을 지연 트리거(`trg_validate_final_audience_member`)로 검증합니다. 이 트리거는 멤버 행마다 한 번씩 실행되고, 실행될 때마다 스냅샷 전체를 다시 셉니다. 그래서 seed의 COMMIT 시간이 사용자 수의 제곱에 가깝게 늘어납니다. `--fast-load`는 seed 트랜잭션 안에서 이 트리거 하나만 끄고, 트리거가 부르는 것과 같은 검증 함수(`assert_final_audience_snapshot`)를 스냅샷마다 한 번 호출합니다. 외래 키와 나머지 트리거는 그대로 동작합니다. 이 옵션은 seed에만 적용되며 API가 실행하는 경로의 트리거는 건드리지 않습니다.
+
 ## 한계
 
 - 한 대의 로컬 머신에서 도는 단일 노드 구성입니다. 여기서 본 응답 시간은 운영 수치가 아닙니다.

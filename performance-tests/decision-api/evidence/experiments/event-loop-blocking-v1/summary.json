@@ -1,0 +1,497 @@
+{
+  "schemaVersion": 1,
+  "id": "event-loop-blocking-v1",
+  "experimentVersion": "decision_api.event-loop-blocking.v1",
+  "status": "passed",
+  "recordedAt": "2026-12-23",
+  "claimScope": "local_single_node_before_after_only",
+  "hypothesis": "The decision endpoints call blocking service methods directly on the single event loop, so one long batch stops the process from answering any other request, including /health.",
+  "scenario": {
+    "users": 100000,
+    "assignedUsers": 66667,
+    "healthProbesPerSecond": 10,
+    "runCreateProbesPerSecond": 1,
+    "baselineSeconds": 15,
+    "tailSeconds": 15
+  },
+  "criteria": {
+    "healthMaxMsBelow": 5000.0,
+    "healthP99MsAtMost": 100.0,
+    "requiredRunsPerVariant": 5
+  },
+  "albDefaults": {
+    "timeoutSeconds": 5.0,
+    "intervalSeconds": 30.0,
+    "unhealthyThresholdCount": 2
+  },
+  "environment": {
+    "hostPlatform": "macOS-26.7.3-arm64-arm-64bit",
+    "hostMachine": "arm64",
+    "dockerServerVersion": "29.10.1",
+    "dockerCpus": 14,
+    "dockerMemoryBytes": 37766987776,
+    "dockerOperatingSystem": "Docker Desktop",
+    "composeVersion": "5.8.1",
+    "apiContainerLimit": {
+      "cpus": 1.0,
+      "memoryMiB": 2048
+    },
+    "topology": "single node: API, PostgreSQL, ClickHouse and k6 share one Docker host"
+  },
+  "variants": {
+    "before": {
+      "commit": "a9ea3e0dc27d6c9ed2738b651372154531c39e7f",
+      "representativeRun": "before-03",
+      "passed": false,
+      "runs": 5,
+      "passedRuns": 0,
+      "batchRunCreateMs": {
+        "median": 42764.108,
+        "min": 41718.641,
+        "max": 44864.493
+      },
+      "batchBuildMs": {
+        "median": 65893.497,
+        "min": 62913.377,
+        "max": 68499.193
+      },
+      "batchTotalSeconds": {
+        "median": 108.658,
+        "min": 104.632,
+        "max": 113.364
+      },
+      "healthBaselineP99Ms": {
+        "median": 9.502,
+        "min": 6.486,
+        "max": 11.67
+      },
+      "healthDuringP50Ms": {
+        "median": 52213.195,
+        "min": 48861.481,
+        "max": 54849.372
+      },
+      "healthDuringP95Ms": {
+        "median": 99899.171,
+        "min": 94472.551,
+        "max": 104095.182
+      },
+      "healthDuringP99Ms": {
+        "median": 104073.017,
+        "min": 98575.189,
+        "max": 108379.65
+      },
+      "healthDuringMaxMs": {
+        "median": 105064.557,
+        "min": 99534.702,
+        "max": 109464.072
+      },
+      "healthLongestTimeoutStretchSeconds": {
+        "median": 107.4,
+        "min": 102.5,
+        "max": 111.798
+      },
+      "probeRunCreateP50Ms": {
+        "median": 53778.69,
+        "min": 50259.372,
+        "max": 56345.723
+      },
+      "probeRunCreateP99Ms": {
+        "median": 104750.048,
+        "min": 99639.848,
+        "max": 109376.996
+      },
+      "probeRunCreateMaxMs": {
+        "median": 105670.552,
+        "min": 100636.624,
+        "max": 110371.388
+      },
+      "albUnhealthyPhaseFraction": {
+        "median": 1.0,
+        "min": 1.0,
+        "max": 1.0
+      }
+    },
+    "after": {
+      "commit": "3615d5b9ca03ab0ad972e2fdc07931d7811e856e",
+      "representativeRun": "after-01",
+      "passed": true,
+      "runs": 5,
+      "passedRuns": 5,
+      "batchRunCreateMs": {
+        "median": 42944.725,
+        "min": 41686.734,
+        "max": 43260.241
+      },
+      "batchBuildMs": {
+        "median": 65144.765,
+        "min": 63303.734,
+        "max": 65875.087
+      },
+      "batchTotalSeconds": {
+        "median": 107.908,
+        "min": 105.462,
+        "max": 108.931
+      },
+      "healthBaselineP99Ms": {
+        "median": 8.62,
+        "min": 7.772,
+        "max": 9.983
+      },
+      "healthDuringP50Ms": {
+        "median": 1.048,
+        "min": 0.889,
+        "max": 1.07
+      },
+      "healthDuringP95Ms": {
+        "median": 2.019,
+        "min": 1.665,
+        "max": 2.763
+      },
+      "healthDuringP99Ms": {
+        "median": 14.314,
+        "min": 12.13,
+        "max": 24.432
+      },
+      "healthDuringMaxMs": {
+        "median": 66.408,
+        "min": 38.354,
+        "max": 96.215
+      },
+      "healthLongestTimeoutStretchSeconds": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "probeRunCreateP50Ms": {
+        "median": 29.998,
+        "min": 28.448,
+        "max": 31.224
+      },
+      "probeRunCreateP99Ms": {
+        "median": 107.14,
+        "min": 42.45,
+        "max": 154.752
+      },
+      "probeRunCreateMaxMs": {
+        "median": 166.816,
+        "min": 42.666,
+        "max": 273.544
+      },
+      "albUnhealthyPhaseFraction": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      }
+    }
+  },
+  "invalidRuns": [],
+  "decision": {
+    "blockingObservedBeforeFix": true,
+    "fixMeetsCriteria": true
+  },
+  "limitations": [
+    "One local machine runs the API, PostgreSQL, ClickHouse and k6 together; absolute times are not production numbers.",
+    "Only the API container is limited (1 vCPU, 2048 MiB) to match the dev task size; PostgreSQL uses default settings.",
+    "The audience is synthetic and seeded with --fast-load.",
+    "The load balancer verdict is a simulation that applies the documented ALB defaults to measured /health latencies.",
+    "Why the batch itself takes this long is outside this experiment."
+  ],
+  "harnessCommit": "3615d5b9ca03ab0ad972e2fdc07931d7811e856e",
+  "measurementCode": [
+    {
+      "path": "compose.demo.yml",
+      "sha256AtMeasurement": "7cdb7bce1588df0f84c308e14c0d14a1cc7079c86065e291ac20b5c09f150ad3"
+    },
+    {
+      "path": "scripts/demo/seed.py",
+      "sha256AtMeasurement": "518722b2034e74cb69f2c8939cb78f31c6ed65bb79e95660064eb0e7fb4e79dd"
+    },
+    {
+      "path": "performance-tests/decision-api/compose.perf.yml",
+      "sha256AtMeasurement": "97593bb1f22ce88fee464f249fadae4cbfa50085d9bd4c2948e7e2ba93d4ea74"
+    },
+    {
+      "path": "performance-tests/decision-api/k6/event-loop-blocking.js",
+      "sha256AtMeasurement": "5bfd64c310d637c3c551f2063ee434a4d6fc8abe0115d614050995ac399ba084"
+    },
+    {
+      "path": "performance-tests/decision-api/tools/perf_stack.py",
+      "sha256AtMeasurement": "a200ecd7eb5c0b70c107340ba7167857370764e98a69267e4e1ee65481f7e684"
+    },
+    {
+      "path": "performance-tests/decision-api/tools/run_event_loop_blocking.py",
+      "sha256AtMeasurement": "636e6927bc5a6639ff5ec768226fdf04e66159b563888c5223edbbc1e272f55a"
+    }
+  ],
+  "derivedEvidence": [
+    {
+      "path": "runs.csv",
+      "sha256": "59ab4ab801cddae25a5cbbd7419fcd0e856f43720633eaf15111d2d07087e562"
+    },
+    {
+      "path": "health-timeseries.csv",
+      "sha256": "23a45a499f745bf8941a329072d41b054abe005622e02ed555c5cf07e55d1f7e"
+    },
+    {
+      "path": "health-latency.svg",
+      "sha256": "584f8028224f4d47285434edd8981318a6cc2bed35c23400e035d0c60da99127"
+    }
+  ],
+  "sourceEvidence": [
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/environment.json",
+      "bytes": 401,
+      "sha256": "46da3c93f2dc5e1c0b59bb556aca66757ab4c86c9094ed618ab9cce258ddd4cf"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/after-01/run.json",
+      "bytes": 821,
+      "sha256": "3638753e74b16ef231fb960419ac8d2054a512ecadee5f29dc316f9ef7ae6b57"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/after-01/points.json",
+      "bytes": 4413613,
+      "sha256": "0c48d0f89ed4c3e7518d5b0625a67209c2e8c7a9ca093ee85b507e8b6653853c"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/after-01/k6.log",
+      "bytes": 45506,
+      "sha256": "8422ac1e7114d6227777f34410f4222c0b96cb8b0013dd45d9b174072a158e05"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/after-01/api.log",
+      "bytes": 1591603,
+      "sha256": "b378b091f16f504c3f7613ac188b214c2ab76ba3221fc610403012435dfdfccf"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/after-01/seed.log",
+      "bytes": 1034,
+      "sha256": "124939acac195af16b2361c231df70589eb1ffc3447810a37fc57c09f3e94c69"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/after-02/run.json",
+      "bytes": 821,
+      "sha256": "88146b171ea1a91fa41c31cf8f96e1745eac6cdfe0e82c7175564d5323246388"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/after-02/points.json",
+      "bytes": 4449117,
+      "sha256": "d53df26f2b8eb89933a30c50b6c53213c1e162f9ca9094f79f97fe43ddedcea6"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/after-02/k6.log",
+      "bytes": 45813,
+      "sha256": "9cd5dca614b885fc5f8fb2956084137119355d583785c2c9317dad860de0bc16"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/after-02/api.log",
+      "bytes": 1603175,
+      "sha256": "d95b9470b91ab0b8d8f868f432f347b7729cf5d6cb75932b0b787534e23ba491"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/after-02/seed.log",
+      "bytes": 1034,
+      "sha256": "8b80ecff5ff351a149a7480eb2554db32349abcf6bef9dee4be482360e72d5b0"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/after-03/run.json",
+      "bytes": 821,
+      "sha256": "d1d8deb6704b4cb5805794de4cc39b78fb16226ae25aea2bac04a71ebd01e413"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/after-03/points.json",
+      "bytes": 4481007,
+      "sha256": "0cf3bd3c09eb3083d0581f53f5014287bcc740861bdd94f9bc48259d431ff1bb"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/after-03/k6.log",
+      "bytes": 46128,
+      "sha256": "2dd17fc77980c87d7c21e9c86e214fd7dd6b36f31e80c9a080a74760506d1f17"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/after-03/api.log",
+      "bytes": 1614762,
+      "sha256": "26d33621f099a6250179dff90c4c9b3597f8a88a93c34a9c3d5065fe99674a4b"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/after-03/seed.log",
+      "bytes": 1034,
+      "sha256": "a4311ed0bea5b01ddd62fb56533be5f036f0de3ee67dabccc7fb400b2dbd6b2b"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/after-04/run.json",
+      "bytes": 821,
+      "sha256": "721e2c1bd8b0ab981fec83010a7ef037d253993050b56b841e9f30080358ad58"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/after-04/points.json",
+      "bytes": 4474884,
+      "sha256": "a4f72bef4b54bff3d726840bb31fc070f6d920955c9bc9543fd69bfc2040ee8c"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/after-04/k6.log",
+      "bytes": 45811,
+      "sha256": "b5c8eca93f314dea76a173e26de44ac0247c7c2432aa6e130cb27355c04f1725"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/after-04/api.log",
+      "bytes": 1613951,
+      "sha256": "fca7c3799472a7d610820c7c6f77ddef7b1edeebba785c7d73091c37df2aa76a"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/after-04/seed.log",
+      "bytes": 1034,
+      "sha256": "2533fbe5e49e767b2692e1b9b7d87f9aa99084d3558f591e325c95034574ab23"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/after-05/run.json",
+      "bytes": 821,
+      "sha256": "b0484621495211ce853dc7dffcaa4a86df535ed83dba56b1deb093c3b4a26124"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/after-05/points.json",
+      "bytes": 4369914,
+      "sha256": "6b1255fec451c93a7f03996e2e4a62cb6242efce33c830340a9d67780df40add"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/after-05/k6.log",
+      "bytes": 44877,
+      "sha256": "a8f4d4e4ed26b892061ec03dbf7fa654e425731ca021b00cf50ce38e48657ff2"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/after-05/api.log",
+      "bytes": 1578402,
+      "sha256": "bc239a58d11693b934da57456b88b901743f854ae4244549f17ddcfe4da39c2e"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/after-05/seed.log",
+      "bytes": 1034,
+      "sha256": "b6f8bac69998333cb6cf316986692e5d57e908649c77404928b6c2ad50b84ce0"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/before-01/run.json",
+      "bytes": 822,
+      "sha256": "67e8fa548dbb6085cd612dcb0313d6dc38160c436a84555ca5d620cba30ff839"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/before-01/points.json",
+      "bytes": 4357576,
+      "sha256": "d574fc1c35dcfb77acd5582c70fb312a9c6ae4195dff98edbfe7113a90db8745"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/before-01/k6.log",
+      "bytes": 44518,
+      "sha256": "77231c5e755163fcb6e0171631e3ab5ec259c2a1dcbc435ce2d895ac5bd9df59"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/before-01/api.log",
+      "bytes": 1555688,
+      "sha256": "9fdda97c01a978d4b13870297ae0d245c3311c63a1a1d37222c134290edfdbc8"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/before-01/seed.log",
+      "bytes": 1034,
+      "sha256": "fc192dd6ec5d771f8841d1680371f048814e5f46040261db2dc13876990097f6"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/before-02/run.json",
+      "bytes": 822,
+      "sha256": "4aa28b959546383c7bc4a2bdec5a25610831d98efb175c29a937d8c0bee46f14"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/before-02/points.json",
+      "bytes": 4460205,
+      "sha256": "365af7531e771d22b34a684b00690581e817717325a48c918b3915a32a483079"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/before-02/k6.log",
+      "bytes": 45771,
+      "sha256": "5f44db4883fffd263b40994bc3abe8465bbb35ea90a1eac918c689dd21893b98"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/before-02/api.log",
+      "bytes": 1590080,
+      "sha256": "1e3c9abfceaa46db160914eaebd4c74c9ba999c71133ae638a05cfb9d211270b"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/before-02/seed.log",
+      "bytes": 1034,
+      "sha256": "d03a1a77320100b63a6ea0a376b4069e792167cd1395ab40a16349e778e98abd"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/before-03/run.json",
+      "bytes": 821,
+      "sha256": "482dd031ed11ae5afa47959e1f90b8995dda27c00d6d0820880fc1cd810150f8"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/before-03/points.json",
+      "bytes": 4486992,
+      "sha256": "76d7600c824acb5b2ce3c11bd2e47cc34d5f2e72929a943f594404c66b7fb661"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/before-03/k6.log",
+      "bytes": 45767,
+      "sha256": "d54b36fe4926378135897dd915ec02e0ca4d9417ad95b3b3ba72d1216c917543"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/before-03/api.log",
+      "bytes": 1600485,
+      "sha256": "7c2b89afaa8d2bda01e5d74f3f29b24696bc55a6e360466f7bf98f5f476817c4"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/before-03/seed.log",
+      "bytes": 1034,
+      "sha256": "2dfd463c047feb71710320c59d2e95dbb52795767e58be20e67753ef4d5ff634"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/before-04/run.json",
+      "bytes": 822,
+      "sha256": "26760e3f97eff06aa9d97bebe4a5a0cedadd9baf923915cfa4bd66eeb7aec16b"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/before-04/points.json",
+      "bytes": 4640603,
+      "sha256": "1a8735b0d0b9c0a05ec41eb4cd86e40a7e969dc61ea01f8e474843b140495e23"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/before-04/k6.log",
+      "bytes": 47332,
+      "sha256": "0d09b2195447d9ca4e8ea0e9d3b268ee29bdfd6e2daafd8ea880e9eb4719e4b6"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/before-04/api.log",
+      "bytes": 1655460,
+      "sha256": "79c3eb22a28ccbe18911e25d31b72978eccdde5e42422bf42d5b66b13330a85a"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/before-04/seed.log",
+      "bytes": 1034,
+      "sha256": "db130520e20958dea31f2ec00c0d4e2ff4b866b1042374350c77f3b0dd1ba73b"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/before-05/run.json",
+      "bytes": 822,
+      "sha256": "969d744a4b34e30c9abe952520c4816d2e24e4f33e052aec1a0eaf645955560c"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/before-05/points.json",
+      "bytes": 4534717,
+      "sha256": "4f7f51036cdc00b0e7dfa06852e1f53dfd0f977113e40ade62b7c2a365b76f8e"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/before-05/k6.log",
+      "bytes": 46393,
+      "sha256": "18c2e2e2a7e10a858cc52e1cc5161f7f4ecd2a713f3be7cdd059ee441a3bf0b4"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/before-05/api.log",
+      "bytes": 1620752,
+      "sha256": "035beec77d50cfaa736a5e7eb4895dc4fde9c866f46ddfa2ea0a1e852f646f66"
+    },
+    {
+      "path": "artifacts/decision-api/event-loop-blocking-v1/before-05/seed.log",
+      "bytes": 1034,
+      "sha256": "9479a980b36a258ecf1c1708c2bbf43305f250826cc2a2367d75250293264a57"
+    }
+  ]
+}

@@ -1,6 +1,8 @@
 # Local demo stack and the checks a reviewer can run. See docs/local-demo.md.
 COMPOSE := docker compose -f compose.demo.yml
 USERS ?= 2000
+# Extra seed options, e.g. SEED_ARGS=--fast-load for large audiences.
+SEED_ARGS ?=
 
 .PHONY: demo-up demo-seed demo-walkthrough demo-down test gate
 
@@ -9,9 +11,9 @@ USERS ?= 2000
 demo-up:
 	$(COMPOSE) up --detach --build --wait
 
-# Seed one synthetic promotion. Override the audience size with USERS=100000.
+# Seed one synthetic promotion. For a large audience: USERS=100000 SEED_ARGS=--fast-load
 demo-seed:
-	$(COMPOSE) --profile tools run --rm -T demo-tools python scripts/demo/seed.py --users $(USERS)
+	$(COMPOSE) --profile tools run --rm -T demo-tools python scripts/demo/seed.py --users $(USERS) $(SEED_ARGS)
 
 # Run creation -> assignment -> evaluation, checking every response.
 demo-walkthrough:
