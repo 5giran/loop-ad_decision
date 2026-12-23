@@ -249,6 +249,9 @@ def _request_transaction(request: Request) -> Iterator[_DeferredConnection]:
         )
     else:
         transaction = _DeferredConnection(pool.getconn, pool.putconn)
+    # Comparison variant only (connection-pool-v1): take the connection as
+    # soon as the dependency is resolved, the way the code did before.
+    transaction._taken()
     try:
         yield transaction
         transaction.commit()
