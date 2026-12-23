@@ -26,6 +26,11 @@ GENERATION_SHUTDOWN_GRACE_SECONDS = 20
 # PostgreSQL connections kept open for the Decision endpoints. 0 turns the
 # pool off: each request then opens and closes its own connection.
 DECISION_POSTGRES_POOL_SIZE = 10
+# How long the server keeps an idle HTTP connection open. It has to be longer
+# than the idle timeout of the load balancer in front of it (60 seconds by
+# default for an Application Load Balancer); otherwise the server can close a
+# connection just as the load balancer sends a request on it.
+HTTP_KEEP_ALIVE_SECONDS = 75
 
 
 class SettingsError(RuntimeError):
@@ -76,6 +81,7 @@ class Settings:
     segment_performance_model_path: str | None = None
     segment_holdout_randomization_salt: str | None = None
     decision_postgres_pool_size: int = DECISION_POSTGRES_POOL_SIZE
+    http_keep_alive_seconds: int = HTTP_KEEP_ALIVE_SECONDS
 
 
 REQUIRED_ENV_NAMES = (
@@ -147,6 +153,12 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
             "LOOPAD_DECISION_POSTGRES_POOL_SIZE",
             default=DECISION_POSTGRES_POOL_SIZE,
             minimum=0,
+        ),
+        http_keep_alive_seconds=_read_optional_int(
+            source,
+            "LOOPAD_HTTP_KEEP_ALIVE_SECONDS",
+            default=HTTP_KEEP_ALIVE_SECONDS,
+            minimum=1,
         ),
     )
     _validate_generation_settings(settings)
