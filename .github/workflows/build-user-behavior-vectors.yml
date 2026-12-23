@@ -23,6 +23,8 @@ permissions:
 
 jobs:
   trigger-decision-batch:
+    # Calls the team's dev API with a team secret. Forks have neither, so skip there.
+    if: github.repository == 'krafton-jungle-project-4team/loop-ad_decision'
     runs-on: ubuntu-latest
     steps:
       - name: Trigger Decision user behavior vector batch
