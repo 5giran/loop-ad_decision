@@ -103,6 +103,8 @@ class Stack:
 
     image: str
     output_dir: Path
+    # LOOPAD_DECISION_POSTGRES_POOL_SIZE for the API; None leaves it unset.
+    api_pool_size: int | None = None
 
     def _compose(self, *args: str) -> list[str]:
         command = ["docker", "compose", "--project-name", PROJECT]
@@ -114,6 +116,7 @@ class Stack:
         return os.environ | {
             "PERF_API_IMAGE": self.image,
             "PERF_OUTPUT_DIR": str(self.output_dir),
+            "PERF_DECISION_POSTGRES_POOL_SIZE": "" if self.api_pool_size is None else str(self.api_pool_size),
         }
 
     def compose(self, *args: str, check: bool = True, log: str | None = None) -> subprocess.CompletedProcess:
@@ -152,8 +155,10 @@ class Stack:
         arguments += ["k6", "run", "--out", f"json=/out/{points}", f"/scripts/{script}"]
         return self.compose(*arguments, check=False, log=log).returncode
 
-    def start_connection_sampler(self, *, interval_seconds: float = 0.1) -> subprocess.Popen:
-        """Sample PostgreSQL client connections into connections.log until terminated.
+    def start_connection_sampler(
+        self, *, interval_seconds: float = 0.1, log: str = "connections.log"
+    ) -> subprocess.Popen:
+        """Sample PostgreSQL client connections into a log file until terminated.
 
         Each line is: epoch seconds, client connections, connections not idle,
         connections waiting on a lock. The sampler's own connection is excluded
@@ -167,7 +172,7 @@ class Stack:
             "WHERE backend_type = 'client backend' AND pid <> pg_backend_pid() "
             f"\\watch {interval_seconds}\n"
         )
-        handle = (self.output_dir / "connections.log").open("w")
+        handle = (self.output_dir / log).open("w")
         sampler = subprocess.Popen(
             self._compose(
                 "exec", "-T", "postgres", "psql", "--username", "loopad", "--dbname", "loopad",
@@ -213,8 +218,12 @@ class Stack:
         )
         return {key: int(count) for key, _, count in (row.partition("|") for row in rows.splitlines() if row)}
 
-    def save_api_logs(self) -> None:
-        self.compose("logs", "--no-color", "decision-api", log="api.log")
+    def save_api_logs(self, *, log: str = "api.log", since: str | None = None) -> None:
+        """Save the API container's log; since is an RFC 3339 time to start from."""
+        arguments = ["logs", "--no-color"]
+        if since is not None:
+            arguments += ["--since", since]
+        self.compose(*arguments, "decision-api", log=log)
 
     def api_container_state(self) -> dict[str, object]:
         """Whether the API container survived the run (restarts, OOM kill)."""

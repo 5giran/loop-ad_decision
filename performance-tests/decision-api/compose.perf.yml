@@ -2,7 +2,7 @@
 #
 #   docker compose -f compose.demo.yml -f performance-tests/decision-api/compose.perf.yml ...
 #
-# The experiment runner (tools/perf_stack.py) sets the two variables. Relative
+# The experiment runner (tools/perf_stack.py) sets the variables. Relative
 # paths resolve from the repository root, the directory of compose.demo.yml.
 services:
   decision-api:
@@ -12,6 +12,9 @@ services:
     # (loop-ad_infra src/dev-config.ts: cpu 1024, memoryLimitMiB 2048, one task).
     cpus: 1.0
     mem_limit: 2048m
+    environment:
+      # Empty means "not set": the application then uses its default.
+      LOOPAD_DECISION_POSTGRES_POOL_SIZE: ${PERF_DECISION_POSTGRES_POOL_SIZE:-}
     # Nothing is published on the host: k6 reaches the API inside the compose
     # network, so an experiment never collides with a running demo stack.
     ports: !reset []
