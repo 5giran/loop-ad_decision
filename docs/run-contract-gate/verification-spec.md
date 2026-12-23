@@ -3,9 +3,9 @@
 | 항목 | 내용 |
 |---|---|
 | 대상 독자 | 테스트 구현자, 리뷰어 |
-| 상태 | PR 0~3 구현·통합 완료 · 최신 dev 로컬 통합 완료 · 최종 SHA Gate/consumer 재검증 대기 |
-| 기준 revision | dev `dd55b38` + integration `61f7e03` → 로컬 merge `004e3e7` / 기존 검증 producer `9ace3b6` / baseline `e1de8b2` / Contract `0ec2cef` |
-| 마지막 확인 | 2026-09-22 KST |
+| 상태 | PR 0~3 구현·통합 완료 · dev(#402)·main(#403) 병합 완료 · fork main `1de7934` producer Gate 재검증 PASS(E-19) · Dashboard consumer 재검증 미실행 |
+| 기준 revision | fork main `1de7934` (upstream main `39b7237` + fork PR #1·#2) / 직전 검증 producer `9ace3b6` / baseline `e1de8b2` / Contract `0ec2cef` |
+| 마지막 확인 | 2026-12-23 KST |
 
 ## 실행 경계와 공통 fixture
 
