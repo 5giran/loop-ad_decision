@@ -11,7 +11,7 @@
 
 초기 Gate가 **HTTP 200 전송 후 commit 실패·전체 rollback**을 발견했다. 이를 선행 서비스 [PR #394](https://github.com/krafton-jungle-project-4team/loop-ad_decision/pull/394)로 분리해 `integration/run-contract-gate`에 병합했다. 기존 PR 1 작업 파일을 보존하고 통합 commit을 반영한 뒤 전체 로컬 Gate를 구현했다.
 
-[기본 명령](developer-guide.md#2-로컬-기본-실행)은 고정·최신 DDL 각각 21개 DB 시나리오와 54개 제어 검사를 실행하고 JSON/JUnit·소스 증거·정리 결과를 남긴다. 고정 baseline의 실제 API가 만든 행과 provenance도 보존했다. PR #394~#399는 `integration/run-contract-gate`에 반영됐고, Dashboard #246/#247은 `main`에 병합됐다. 이 결과와 소비 artifact 검증은 [E-17](evidence-log.md#e-17-pr-3a-구현과-실제-경합bundle-검증) 후반에 기록했다. 이후의 dev·main 병합과 fork main에서의 producer Gate 재실행은 [E-19](evidence-log.md#e-19-fork-main의-producer-gate-재검증-2026-12-23-kst)에 기록했다. Dashboard consumer 재검증은 실행하지 않았다.
+[기본 명령](developer-guide.md#2-로컬-기본-실행)은 고정·최신 DDL 각각 27개 DB 시나리오와 54개 제어 검사를 실행하고 JSON/JUnit·소스 증거·정리 결과를 남긴다. 고정 baseline의 실제 API가 만든 행과 provenance도 보존했다. PR #394~#399는 `integration/run-contract-gate`에 반영됐고, Dashboard #246/#247은 `main`에 병합됐다. 이 결과와 소비 artifact 검증은 [E-17](evidence-log.md#e-17-pr-3a-구현과-실제-경합bundle-검증) 후반에 기록했다. 이후의 dev·main 병합과 fork main에서의 producer Gate 재실행은 [E-19](evidence-log.md#e-19-fork-main의-producer-gate-재검증-2026-12-23-kst)에 기록했다. Dashboard consumer 재검증은 실행하지 않았다.
 
 ## 읽는 순서
 

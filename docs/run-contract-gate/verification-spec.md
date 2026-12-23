@@ -19,7 +19,7 @@
 
 ## 필수 시나리오
 
-RCG-01~12는 [test_run_db.py](../../tests/run_contract_gate/test_run_db.py)에 구현했다. 기존 17개와 동시성 4개를 합쳐 lane별 21개다. 기존 CTRL 30개에 bundle 16개·경합 증거 판정 5개·worker 회수 1개·finalizer 전파 2개를 더해 54개 제어 case로 검증한다. 논리 ID는 이름이 바뀌어도 보존한다.
+RCG-01~13은 [test_run_db.py](../../tests/run_contract_gate/test_run_db.py)에 구현했다. 기존 17개, 동시성 4개, RCG-13의 6개를 합쳐 lane별 27개다. 기존 CTRL 30개에 bundle 16개·경합 증거 판정 5개·worker 회수 1개·finalizer 전파 2개를 더해 54개 제어 case로 검증한다. 논리 ID는 이름이 바뀌어도 보존한다.
 
 필수 목록: [DB manifest](../../tools/run_contract_gate/manifest.json), [제어 manifest](../../tools/run_contract_gate/control-manifest.json). 수집된 이름·각 setup/call/teardown 결과·JUnit을 대조한다.
 
@@ -34,6 +34,7 @@ RCG-01~12는 [test_run_db.py](../../tests/run_contract_gate/test_run_db.py)에 �
 | RCG-07 / test_deferred_binding_failure_rolls_back | statement 성공을 commit 성공으로 오인 | 테스트에서 binding 작업만 의도적으로 생략; 실제 run/experiment INSERT와 실제 dependency commit은 실행 | canonical deferred binding 제약으로 commit 실패. 새 연결에서 부분 row 없음. HTTP 성공이 관찰되면 PASS 금지 |
 | RCG-08 / test_baseline_rows_are_reused | 후보 reader가 과거 writer의 row를 읽거나 재사용하지 못함 | 아래 provenance가 있는 고정 baseline fixture 복원 후 같은 요청 | 고정 expected run·experiment·scope·binding과 일치. 현재 writer로 fixture/expected를 재생성하지 않음 |
 | RCG-09 / test_overlapping_target_binding_is_rejected | 이미 연결된 target을 다른 run에 다시 연결 | A로 run 생성 후 같은 analysis에서 A/B 요청 | 충돌 거절, 첫 run 불변, 두 번째 run/experiment 없음. UNIQUE(target_analysis_id,segment_id)의 의미 확인 |
+| RCG-13 / test_retry_rejects_run_whose_member_lost_its_reservation | 스냅샷 멤버 중 예약을 잃은 사용자가 있는 run을 재요청이 그대로 재사용 | A/B로 run 생성 후, A 스냅샷의 멤버 한 명이 그 binding의 consumed 예약을 갖지 않도록 행을 직접 바꾸고 같은 요청을 재전송. 하위 case 6개: 예약 행 없음, 상태 released, 다른 analysis·segment·plan·snapshot의 예약. 스냅샷 밖 사용자가 예약 하나를 대신 가져 binding의 consumed 예약 수는 멤버 수와 같게 유지 | HTTP 409, `segment_audience_run_binding_invalid`와 고객군 A를 가리키는 reason. run·experiment·binding 행 불변. 예약 수 비교로는 걸리지 않는 상태이므로 멤버별 검사(`every_member_reserved`)가 거부해야 통과 |
 
 RCG-01의 ID 검증은 production helper로 기대 ID를 다시 계산하는 것에만 의존하지 않는다. 응답·DB의 참조 관계와 scope cardinality를 직접 확인하고, 고정 baseline expected ID는 별도로 보존한다. scope fingerprint는 canonical 정렬·중복 제거 배열의 SHA-256과 비교한다.
 

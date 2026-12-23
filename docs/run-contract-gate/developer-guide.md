@@ -43,16 +43,16 @@ fixed assertion 실패 후에도 가능한 경우 latest를 실행한다. 최신
 ```text
 Run Contract Gate: PASS (exit 0)
 fixed: PASS; latest: PASS; controls: PASS; cleanup: True
-fixed: SHA=0ec2cef0290f4659ad21ccc1dd2a20df2801ff50 cases=21 reason=
-latest: SHA=0ec2cef0290f4659ad21ccc1dd2a20df2801ff50 cases=21 reason=
+fixed: SHA=0ec2cef0290f4659ad21ccc1dd2a20df2801ff50 cases=27 reason=
+latest: SHA=0ec2cef0290f4659ad21ccc1dd2a20df2801ff50 cases=27 reason=
 ```
 
 | 결과 | 의미 |
 |---|---|
-| fixed PASS / exit 0 | 고정 계약의 21개 case와 필수 제어 검사를 통과하고 결과·정리 확인 |
+| fixed PASS / exit 0 | 고정 계약의 27개 case와 필수 제어 검사를 통과하고 결과·정리 확인 |
 | fixed FAIL / exit 1 | 실제 assertion 불일치 확인 |
 | fixed INCOMPLETE / exit 2 | 준비 실패·필수 case 누락/skip·timeout 등으로 필수 검증 불가 |
-| latest PASS | 해석한 최신 SHA에서 21개 case 통과 |
+| latest PASS | 해석한 최신 SHA에서 27개 case 통과 |
 | latest WARN_DRIFT | 최신 lane의 assertion 불일치. fixed 결과는 유지 |
 | latest WARN_UNVERIFIED | 최신 취득·환경·setup 등으로 결론 불가. fixed 결과는 유지 |
 
