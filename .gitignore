@@ -13,17 +13,6 @@ build/
 .env
 .env.local
 .env.*.local
-*.md
-!/README.md
-!/docs/dashboard-promotion-offer-url-handoff.md
-!/docs/run-contract-gate/README.md
-!/docs/run-contract-gate/implementation-plan.md
-!/docs/run-contract-gate/verification-spec.md
-!/docs/run-contract-gate/developer-guide.md
-!/docs/run-contract-gate/learning-guide.md
-!/docs/run-contract-gate/evidence-log.md
-!/docs/run-contract-gate/portfolio-case-study.md
-!/.codex/skills/loopad-log-tracer/SKILL.md
 artifacts/
 # Keep only the committed boundary note for ANN experiment artifacts.
 !performance-tests/ann-search/artifacts/
