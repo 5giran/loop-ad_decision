@@ -145,6 +145,19 @@ scripts/                 # 백필, 백테스트, 로컬 미리보기 도구
 
 ## 로컬 실행
 
+### 키 없이 데모 스택으로 실행
+
+Docker만 있으면 API 키 없이 run 생성 → 고객 배정 → 성과 평가를 실제 PostgreSQL·ClickHouse에서 실행해 볼 수 있습니다. 데이터는 모두 합성이고, 콘텐츠 생성과 next-loop는 포함하지 않습니다. 단계별 설명과 범위는 [로컬 데모 스택](docs/local-demo.md)에 있습니다.
+
+```bash
+make demo-up
+make demo-seed
+make demo-walkthrough
+make demo-down
+```
+
+아래는 팀의 개발용 DB와 키를 직접 연결해 실행하는 방법입니다.
+
 ### 사전 조건
 
 - Python 3.11 이상
