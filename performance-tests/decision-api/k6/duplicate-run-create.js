@@ -9,8 +9,11 @@
 // the segment list comes in a different order or with repeats, which the API
 // must treat as the same scope.
 //
-// Each virtual user first makes one /health call, so its connection is open
-// before the race, then waits for a shared start time.
+// Each virtual user makes one /health call shortly before the shared start
+// time, so its connection is already open for the race. "Shortly" matters:
+// the server closes a connection that has been idle for its keep-alive
+// timeout (uvicorn's default is 5 s). A burst request sent on a connection
+// that old can meet the close and fail before it reaches the application.
 //
 // A request that gets no response within REQUEST_TIMEOUT_SECONDS is recorded
 // with status 0. The timeout is far above any working response time, so a 0
@@ -29,6 +32,8 @@ const CONCURRENCY = Number(__ENV.CONCURRENCY);
 // Time for every virtual user to start and open its connection.
 const GATE_SECONDS = Number(__ENV.GATE_SECONDS || 5);
 const REQUEST_TIMEOUT_SECONDS = Number(__ENV.REQUEST_TIMEOUT_SECONDS || 120);
+// How long before the burst each virtual user opens its connection.
+const WARMUP_LEAD_SECONDS = 2;
 
 const PATIENT = `${REQUEST_TIMEOUT_SECONDS}s`;
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
@@ -63,6 +68,10 @@ export function setup() {
 }
 
 export default function (data) {
+  const untilWarmup = (data.fireAt - WARMUP_LEAD_SECONDS * 1000 - Date.now()) / 1000;
+  if (untilWarmup > 0) {
+    sleep(untilWarmup);
+  }
   http.get(`${API_URL}/health`, { timeout: PATIENT, tags: { name: 'warmup' } });
   const wait = (data.fireAt - Date.now()) / 1000;
   if (wait <= 0) {
