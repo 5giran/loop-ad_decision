@@ -7,6 +7,8 @@ into the experiment's evidence directory:
   summary.json        verdict, per-cell aggregates, provenance and hashes
   hang-diagnosis.txt  only with --diagnosis: a copy of what
                       diagnose_run_create_hang.py captured
+  superseded-runs.csv only with --superseded: the bursts of an earlier pass
+                      that was measured and then replaced
 
 It also updates evidence/experiment-index.json.
 
@@ -64,29 +66,42 @@ MEASUREMENT_CODE = [
 ]
 RAW_FILES = ("run.json", "points.json", "k6.log", "api.log", "connections.log", "seed.log")
 DIAGNOSIS_NAME = "hang-diagnosis.txt"
+SUPERSEDED_NAME = "superseded-runs.csv"
 
 _SAMPLE_LINE = re.compile(r"^\d+(\.\d+)?,\d+,\d+,\d+$")
 _LOG_PREFIX = re.compile(r"^[\w.-]+\s+\| ?")
 
 
+# k6's error code for a request that ran into the client timeout.
+K6_REQUEST_TIMEOUT = 1050
+
+
 @dataclass(frozen=True)
 class Outcome:
-    """What one caller got: HTTP status (0 for no response), the run id, how long it took."""
+    """What one caller got.
+
+    `status` is the HTTP status, or 0 when no response came. `error_code` is
+    k6's code for a failed request: it tells a request that waited for the
+    whole client timeout from one whose connection was closed under it.
+    """
 
     status: int
     run_id: str | None
     latency_ms: float
+    error_code: int | None = None
 
 
 def read_outcomes(points: Path) -> list[Outcome]:
     """One Outcome per run-creation request.
 
-    k6 writes the status and run id (run_create_outcome) and the duration
-    (http_req_duration) as separate points without a request id. Both carry
-    the status, so durations are paired with outcomes of the same status.
+    k6 writes the status and run id (run_create_outcome) and the duration with
+    the error code (http_req_duration) as separate points without a request
+    id. Both carry the status, so durations are paired with outcomes of the
+    same status. Outcomes of one status differ only in their run id, and only
+    when the status is 200, where there is no error code to mix up.
     """
     results: list[tuple[int, str | None]] = []
-    durations: dict[int, list[float]] = {}
+    durations: dict[int, list[tuple[float, int | None]]] = {}
     with points.open(encoding="utf-8") as handle:
         for line in handle:
             if '"run_create' not in line:
@@ -99,13 +114,17 @@ def read_outcomes(points: Path) -> list[Outcome]:
                 run_id = tags.get("run_id")
                 results.append((int(tags["status"]), None if run_id in (None, "none") else run_id))
             elif row["metric"] == "http_req_duration" and tags.get("name") == "run_create":
-                durations.setdefault(int(tags.get("status", 0)), []).append(float(row["data"]["value"]))
+                code = tags.get("error_code")
+                durations.setdefault(int(tags.get("status", 0)), []).append(
+                    (float(row["data"]["value"]), int(code) if code else None)
+                )
     outcomes = []
     for status, run_id in results:
         remaining = durations.get(status)
         if not remaining:
             raise ValueError(f"{points}: an outcome with status {status} has no recorded duration")
-        outcomes.append(Outcome(status=status, run_id=run_id, latency_ms=remaining.pop(0)))
+        duration, code = remaining.pop(0)
+        outcomes.append(Outcome(status=status, run_id=run_id, latency_ms=duration, error_code=code))
     if any(durations.values()):
         raise ValueError(f"{points}: more run-creation durations than outcomes")
     return outcomes
@@ -170,6 +189,8 @@ def _non_200_cause(status_counts: dict[str, int], log: dict) -> str:
         return "other"
     if status_counts["noResponse"]:
         return "no_response"
+    if status_counts["connectionError"]:
+        return "connection_error"
     failed = status_counts["500"]
     if not failed:
         return "none"
@@ -186,7 +207,15 @@ def analyze_burst(
 ) -> dict:
     """Metrics and the pre-registered criteria for one burst."""
     statuses = Counter(outcome.status for outcome in outcomes)
-    status_counts = {"200": statuses[200], "500": statuses[500], "noResponse": statuses[0]}
+    timed_out = sum(outcome.status == 0 and outcome.error_code == K6_REQUEST_TIMEOUT for outcome in outcomes)
+    status_counts = {
+        "200": statuses[200],
+        "500": statuses[500],
+        # No response within the client timeout.
+        "noResponse": timed_out,
+        # The connection was closed before a response came.
+        "connectionError": statuses[0] - timed_out,
+    }
     status_counts["other"] = len(outcomes) - sum(status_counts.values())
     run_ids = {outcome.run_id for outcome in outcomes if outcome.status == 200}
     database = record["database"]
@@ -288,7 +317,7 @@ def aggregate_cell(bursts: list[dict]) -> dict:
         "convergedAndAliveRuns": runs_where("sameRunId", "rowsComplete", "aliveAfterBurst"),
         "responses": {
             key: sum(metric["statusCounts"][key] for metric in metrics)
-            for key in ("200", "500", "noResponse", "other")
+            for key in ("200", "500", "noResponse", "connectionError", "other")
         },
         "non200Causes": sorted({metric["non200Cause"] for metric in metrics}),
         "latencyP50Ms": _spread([metric["latency"]["p50Ms"] for metric in metrics]),
@@ -335,7 +364,7 @@ def load_bursts(source: Path) -> tuple[list[dict], list[dict]]:
 def write_runs_csv(path: Path, bursts: list[dict]) -> None:
     columns = [
         "run", "variant", "commit", "concurrency", "repetition", "requests",
-        "status_200", "status_500", "no_response", "status_other", "distinct_run_ids",
+        "status_200", "status_500", "no_response", "connection_errors", "status_other", "distinct_run_ids",
         "db_promotion_runs", "db_ad_experiments", "db_run_target_bindings",
         "latency_p50_ms", "latency_max_ms", "peak_connections", "peak_lock_waiters",
         "lost_insert_race", "logged_http_500", "logged_connection_limit_errors", "logged_exceptions",
@@ -354,7 +383,7 @@ def write_runs_csv(path: Path, bursts: list[dict]) -> None:
                 [
                     burst["name"], record["variant"], record["commit"][:12], record["concurrency"],
                     record["repetition"], metrics["requests"],
-                    counts["200"], counts["500"], counts["noResponse"], counts["other"],
+                    counts["200"], counts["500"], counts["noResponse"], counts["connectionError"], counts["other"],
                     metrics["distinctRunIds"], metrics["rows"]["promotionRuns"],
                     metrics["rows"]["adExperiments"], metrics["rows"]["runTargetBindings"],
                     metrics["latency"]["p50Ms"], metrics["latency"]["maxMs"],
@@ -365,6 +394,19 @@ def write_runs_csv(path: Path, bursts: list[dict]) -> None:
                     criteria["aliveAfterBurst"], metrics["passed"],
                 ]
             )
+
+
+def _in_report_order(bursts: list[dict]) -> list[dict]:
+    """The old code first, then by concurrency and repetition."""
+    return sorted(
+        bursts,
+        key=lambda burst: (
+            burst["record"]["variant"] != "before",
+            burst["record"]["variant"],
+            burst["record"]["concurrency"],
+            burst["record"]["repetition"],
+        ),
+    )
 
 
 def write_evidence(
@@ -378,21 +420,16 @@ def write_evidence(
     code: list[dict],
     sources: list[dict],
     diagnosis: Path | None = None,
+    superseded: dict | None = None,
 ) -> dict:
     """Write runs.csv and summary.json for one set of bursts; return the summary.
 
-    `diagnosis` is a captured hang diagnosis to keep next to the results. It
-    explains a result and takes no part in the verdict.
+    Two things can be kept next to the results without taking part in the
+    verdict: `diagnosis`, a captured hang diagnosis, and `superseded`, an
+    earlier pass that was replaced (its `bursts`, `harnessCommit` and the
+    `reason` it was replaced).
     """
-    ordered = sorted(
-        bursts,
-        key=lambda burst: (
-            burst["record"]["variant"] != "before",
-            burst["record"]["variant"],
-            burst["record"]["concurrency"],
-            burst["record"]["repetition"],
-        ),
-    )
+    ordered = _in_report_order(bursts)
     output.mkdir(parents=True, exist_ok=True)
     runs_csv = output / "runs.csv"
     write_runs_csv(runs_csv, ordered)
@@ -400,6 +437,16 @@ def write_evidence(
     if diagnosis is not None:
         shutil.copyfile(diagnosis, output / DIAGNOSIS_NAME)
         derived.append(output / DIAGNOSIS_NAME)
+    superseded_record = None
+    if superseded is not None:
+        write_runs_csv(output / SUPERSEDED_NAME, _in_report_order(superseded["bursts"]))
+        derived.append(output / SUPERSEDED_NAME)
+        superseded_record = {
+            "table": SUPERSEDED_NAME,
+            "runs": len(superseded["bursts"]),
+            "harnessCommit": superseded["harnessCommit"],
+            "reason": superseded["reason"],
+        }
 
     variants: dict[str, dict] = {}
     for burst in ordered:
@@ -444,6 +491,7 @@ def write_evidence(
             for burst in invalid
         ],
         "limitations": LIMITATIONS,
+        **({"supersededMeasurement": superseded_record} if superseded_record else {}),
         "harnessCommit": harness_commit,
         "measurementCode": code,
         "derivedEvidence": [evidence.derived_record(path, directory=output) for path in derived],
@@ -460,7 +508,12 @@ def main() -> int:
     parser.add_argument("--recorded-at", default=date.today().isoformat())
     parser.add_argument("--diagnosis", type=Path,
                         help="hang-diagnosis.txt written by diagnose_run_create_hang.py, to keep with the results")
+    parser.add_argument("--superseded", type=Path,
+                        help="raw run directories of an earlier pass that this one replaces")
+    parser.add_argument("--superseded-reason", help="why the earlier pass was replaced")
     args = parser.parse_args()
+    if args.superseded and not args.superseded_reason:
+        parser.error("--superseded needs --superseded-reason")
 
     source = args.source.resolve()
     bursts, discarded = load_bursts(source)
@@ -475,6 +528,22 @@ def main() -> int:
     diagnosis = args.diagnosis.resolve() if args.diagnosis else None
     if diagnosis is not None:
         sources.append(evidence.file_record(diagnosis, root=evidence.ROOT))
+    superseded = None
+    if args.superseded:
+        earlier = args.superseded.resolve()
+        earlier_bursts, _ = load_bursts(earlier)
+        earlier_environment = earlier / "environment.json"
+        sources.append(evidence.file_record(earlier_environment, root=evidence.ROOT))
+        for burst in earlier_bursts:
+            for name in RAW_FILES:
+                raw = burst["directory"] / name
+                if raw.exists():
+                    sources.append(evidence.file_record(raw, root=evidence.ROOT))
+        superseded = {
+            "bursts": earlier_bursts,
+            "harnessCommit": json.loads(earlier_environment.read_text())["harnessCommit"],
+            "reason": args.superseded_reason,
+        }
 
     summary = write_evidence(
         args.evidence_root / "experiments" / EXPERIMENT_ID,
@@ -486,6 +555,7 @@ def main() -> int:
         code=evidence.code_records(MEASUREMENT_CODE, harness_commit),
         sources=sources,
         diagnosis=diagnosis,
+        superseded=superseded,
     )
     evidence.update_index(args.evidence_root, summary, generated_at=args.recorded_at)
 

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 import tests.decision_api_perf_support  # noqa: F401  (puts the tools directory on sys.path)
 
 import analyze_duplicate_run_create as dup  # noqa: E402
@@ -30,11 +32,15 @@ def _record(concurrency: int = 10, **overrides) -> dict:
     return record | overrides
 
 
-def _outcomes(ok: int = 0, failed: int = 0, unanswered: int = 0, run_id: str = RUN_ID) -> list[dup.Outcome]:
+def _outcomes(
+    ok: int = 0, failed: int = 0, unanswered: int = 0, closed: int = 0, run_id: str = RUN_ID
+) -> list[dup.Outcome]:
+    """`unanswered` requests ran into the client timeout; `closed` ones lost their connection."""
     return (
         [dup.Outcome(status=200, run_id=run_id, latency_ms=100.0 + index) for index in range(ok)]
-        + [dup.Outcome(status=500, run_id=None, latency_ms=50.0) for _ in range(failed)]
-        + [dup.Outcome(status=0, run_id=None, latency_ms=120_000.0) for _ in range(unanswered)]
+        + [dup.Outcome(status=500, run_id=None, latency_ms=50.0, error_code=1500) for _ in range(failed)]
+        + [dup.Outcome(status=0, run_id=None, latency_ms=120_000.0, error_code=1050) for _ in range(unanswered)]
+        + [dup.Outcome(status=0, run_id=None, latency_ms=0.6, error_code=1000) for _ in range(closed)]
     )
 
 
@@ -63,9 +69,12 @@ def test_read_outcomes_pairs_each_request_with_its_status_run_id_and_latency(tmp
                 _point("http_req_duration", 3.0, name="warmup", status="200"),
                 _point("http_req_duration", 210.5, name="run_create", status="200", segment_list="a_b"),
                 _point("run_create_outcome", 1, status="200", run_id=RUN_ID, segment_list="a_b"),
-                _point("http_req_duration", 40.0, name="run_create", status="500", segment_list="b_a"),
+                _point("http_req_duration", 40.0, name="run_create", status="500", error_code="1500", segment_list="b_a"),
                 _point("run_create_outcome", 1, status="500", run_id="none", segment_list="b_a"),
-                _point("http_req_duration", 120000.0, name="run_create", status="0", segment_list="a_b_a"),
+                _point(
+                    "http_req_duration", 120000.0, name="run_create", status="0", error_code="1050",
+                    error="request timeout", segment_list="a_b_a",
+                ),
                 _point("run_create_outcome", 1, status="0", run_id="none", segment_list="a_b_a"),
             ]
         )
@@ -75,9 +84,9 @@ def test_read_outcomes_pairs_each_request_with_its_status_run_id_and_latency(tmp
     outcomes = dup.read_outcomes(points)
 
     assert sorted(outcomes, key=lambda outcome: outcome.status) == [
-        dup.Outcome(status=0, run_id=None, latency_ms=120000.0),
-        dup.Outcome(status=200, run_id=RUN_ID, latency_ms=210.5),
-        dup.Outcome(status=500, run_id=None, latency_ms=40.0),
+        dup.Outcome(status=0, run_id=None, latency_ms=120000.0, error_code=1050),
+        dup.Outcome(status=200, run_id=RUN_ID, latency_ms=210.5, error_code=None),
+        dup.Outcome(status=500, run_id=None, latency_ms=40.0, error_code=1500),
     ]
 
 
@@ -144,7 +153,7 @@ def test_a_burst_where_every_caller_gets_the_one_run_passes():
         "allAnswered200": True, "sameRunId": True, "rowsComplete": True, "aliveAfterBurst": True,
     }
     assert burst["passed"] is True
-    assert burst["statusCounts"] == {"200": 10, "500": 0, "noResponse": 0, "other": 0}
+    assert burst["statusCounts"] == {"200": 10, "500": 0, "noResponse": 0, "connectionError": 0, "other": 0}
     assert burst["lostInsertRace"] == 3
     assert burst["non200Cause"] == "none"
 
@@ -196,7 +205,7 @@ def test_connection_limit_failures_fail_only_the_response_criterion():
         "allAnswered200": False, "sameRunId": True, "rowsComplete": True, "aliveAfterBurst": True,
     }
     assert burst["non200Cause"] == "connection_limit"
-    assert burst["statusCounts"] == {"200": 99, "500": 101, "noResponse": 0, "other": 0}
+    assert burst["statusCounts"] == {"200": 99, "500": 101, "noResponse": 0, "connectionError": 0, "other": 0}
 
 
 def test_a_500_the_connection_limit_does_not_explain_is_not_attributed_to_it():
@@ -223,6 +232,32 @@ def test_an_api_that_stops_answering_fails_every_criterion_but_convergence():
     }
     assert burst["non200Cause"] == "no_response"
     assert burst["statusCounts"]["noResponse"] == 50
+
+
+def test_a_request_whose_connection_was_closed_is_counted_apart_from_a_timeout():
+    burst = dup.analyze_burst(
+        _record(200), _outcomes(ok=190, unanswered=7, closed=3), samples=[], log=_log()
+    )
+
+    assert burst["statusCounts"] == {"200": 190, "500": 0, "noResponse": 7, "connectionError": 3, "other": 0}
+
+
+def test_a_closed_connection_fails_the_response_criterion_and_is_not_blamed_on_the_limit():
+    burst = dup.analyze_burst(
+        _record(200), _outcomes(ok=99, failed=100, closed=1), samples=[], log=_log(http_500=100, limit_errors=100)
+    )
+
+    assert burst["criteria"]["allAnswered200"] is False
+    assert burst["non200Cause"] == "connection_error"
+
+
+def test_a_status_that_is_neither_200_nor_500_is_counted_as_other():
+    outcomes = _outcomes(ok=9) + [dup.Outcome(status=409, run_id=None, latency_ms=30.0, error_code=1409)]
+
+    burst = dup.analyze_burst(_record(10), outcomes, samples=[], log=_log())
+
+    assert burst["statusCounts"]["other"] == 1
+    assert burst["non200Cause"] == "other"
 
 
 def test_peak_connections_is_the_largest_sample_taken_during_the_run():
@@ -296,8 +331,9 @@ def test_status_is_issue_found_when_a_burst_does_not_converge():
     assert dup.experiment_status({"after": {"levels": levels}}) == "issue_found"
 
 
-def test_status_is_issue_found_when_a_failure_has_another_cause():
-    levels = _levels(**{"200": _cell(passed=0, causes=("connection_limit", "other"))})
+@pytest.mark.parametrize("cause", ["other", "connection_error", "no_response"])
+def test_status_is_issue_found_when_a_failure_has_another_cause(cause: str):
+    levels = _levels(**{"200": _cell(passed=0, causes=("connection_limit", cause))})
 
     assert dup.experiment_status({"after": {"levels": levels}}) == "issue_found"
 

@@ -249,12 +249,12 @@ RUN_ID = "prun_demo_promotion_loop_1_aaaa"
 
 def _burst(
     variant: str, concurrency: int, repetition: int, *, ok: int, failed: int = 0, unanswered: int = 0,
-    split: bool = False, unexplained: int = 0,
+    split: bool = False, unexplained: int = 0, closed: int = 0,
 ) -> dict:
     """One synthetic burst: `ok` callers got the run, `failed` got 500, `unanswered` got nothing.
 
     `split` gives one caller a second run; `unexplained` of the 500s have no
-    connection-limit error behind them.
+    connection-limit error behind them; `closed` callers lost their connection.
     """
     hung = unanswered > 0
     record = {
@@ -278,8 +278,9 @@ def _burst(
     }
     outcomes = (
         [dup.Outcome(status=200, run_id=RUN_ID, latency_ms=100.0 + repetition) for _ in range(ok)]
-        + [dup.Outcome(status=500, run_id=None, latency_ms=40.0) for _ in range(failed)]
-        + [dup.Outcome(status=0, run_id=None, latency_ms=120_000.0) for _ in range(unanswered)]
+        + [dup.Outcome(status=500, run_id=None, latency_ms=40.0, error_code=1500) for _ in range(failed)]
+        + [dup.Outcome(status=0, run_id=None, latency_ms=120_000.0, error_code=1050) for _ in range(unanswered)]
+        + [dup.Outcome(status=0, run_id=None, latency_ms=0.6, error_code=1000) for _ in range(closed)]
     )
     if split:
         outcomes[0] = dup.Outcome(status=200, run_id=RUN_ID + "_2", latency_ms=100.0)
@@ -319,13 +320,16 @@ def _duplicate_bursts() -> list[dict]:
     return bursts
 
 
-def _write_duplicate_tree(tmp_path: Path, bursts: list[dict], *, diagnosis: Path | None = None) -> Path:
+def _write_duplicate_tree(
+    tmp_path: Path, bursts: list[dict], *, diagnosis: Path | None = None, superseded: dict | None = None
+) -> Path:
     root = tmp_path / "evidence"
     experiment = root / "experiments" / DUPLICATES
     summary = dup.write_evidence(
         experiment,
         bursts,
         diagnosis=diagnosis,
+        superseded=superseded,
         invalid=[],
         environment={"hostMachine": "test"},
         recorded_at="2026-12-23",
@@ -374,6 +378,88 @@ def test_without_a_diagnosis_only_the_table_is_derived_evidence(duplicate_tree: 
     assert [item["path"] for item in summary["derivedEvidence"]] == ["runs.csv"]
 
 
+def _first_pass() -> dict:
+    """An earlier pass that was measured and then replaced."""
+    return {
+        "bursts": [
+            _burst("after", 1, 1, ok=0, closed=1),
+            _burst("after", 200, 1, ok=99, failed=98, closed=3),
+            _burst("before", 10, 1, ok=10),
+        ],
+        "harnessCommit": "c" * 40,
+        "reason": "the tool let connections idle into the keep-alive timeout",
+    }
+
+
+def test_a_superseded_pass_is_kept_as_a_table_of_its_own(tmp_path: Path):
+    root = _write_duplicate_tree(tmp_path, _duplicate_bursts(), superseded=_first_pass())
+
+    experiment = root / "experiments" / DUPLICATES
+    summary = json.loads((experiment / "summary.json").read_text())
+    with (experiment / "superseded-runs.csv").open(newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    assert [row["run"] for row in rows] == ["before-c010-01", "after-c001-01", "after-c200-01"]
+    assert [row["connection_errors"] for row in rows] == ["0", "1", "3"]
+    assert summary["supersededMeasurement"] == {
+        "table": "superseded-runs.csv",
+        "runs": 3,
+        "harnessCommit": "c" * 40,
+        "reason": "the tool let connections idle into the keep-alive timeout",
+    }
+    assert "superseded-runs.csv" in [item["path"] for item in summary["derivedEvidence"]]
+    assert validate_evidence.validate(evidence_root=root) == [f"validated {DUPLICATES} (follow_up_required)"]
+
+
+def test_a_superseded_pass_takes_no_part_in_the_verdict(tmp_path: Path):
+    root = _write_duplicate_tree(tmp_path, _duplicate_bursts(), superseded=_first_pass())
+
+    summary = json.loads(_summary_path(root, DUPLICATES).read_text())
+    assert summary["status"] == "follow_up_required"
+    assert summary["variants"]["after"]["levels"]["1"]["runs"] == 5
+
+
+def test_a_superseded_run_count_the_table_does_not_support_is_rejected(tmp_path: Path):
+    root = _write_duplicate_tree(tmp_path, _duplicate_bursts(), superseded=_first_pass())
+    _edit_summary(root, lambda summary: summary["supersededMeasurement"].update(runs=40), DUPLICATES)
+
+    with pytest.raises(ValueError, match="supersededMeasurement.runs"):
+        validate_evidence.validate(evidence_root=root)
+
+
+def test_a_superseded_table_without_a_recorded_hash_is_rejected(tmp_path: Path):
+    root = _write_duplicate_tree(tmp_path, _duplicate_bursts(), superseded=_first_pass())
+
+    def drop_the_hash(summary: dict) -> None:
+        summary["derivedEvidence"] = [
+            item for item in summary["derivedEvidence"] if item["path"] != "superseded-runs.csv"
+        ]
+
+    _edit_summary(root, drop_the_hash, DUPLICATES)
+
+    with pytest.raises(ValueError, match="superseded table"):
+        validate_evidence.validate(evidence_root=root)
+
+
+def test_a_closed_connection_makes_it_an_issue_even_next_to_connection_limit_failures(tmp_path: Path):
+    root = _write_duplicate_tree(
+        tmp_path, _duplicate_bursts_with(_burst("after", 200, 2, ok=99, failed=100, closed=1))
+    )
+
+    assert validate_evidence.validate(evidence_root=root) == [f"validated {DUPLICATES} (issue_found)"]
+
+
+def test_response_counts_that_do_not_add_up_to_the_requests_are_rejected(duplicate_tree: Path):
+    def lose_a_response(rows: list[dict]) -> None:
+        row = next(row for row in rows if row["run"] == "after-c200-01")
+        row["status_500"] = "100"
+        row["logged_http_500"] = row["logged_connection_limit_errors"] = row["logged_exceptions"] = "100"
+
+    _edit_csv(duplicate_tree, "runs.csv", lose_a_response, DUPLICATES)
+
+    with pytest.raises(ValueError, match="after-c200-01.requests"):
+        validate_evidence.validate(evidence_root=duplicate_tree)
+
+
 def test_one_burst_of_the_current_code_that_does_not_converge_makes_it_an_issue(tmp_path: Path):
     root = _write_duplicate_tree(tmp_path, _duplicate_bursts_with(_burst("after", 50, 1, ok=50, split=True)))
 
@@ -412,7 +498,9 @@ def test_the_duplicate_run_summary_reports_each_cell_of_each_variant(duplicate_t
     assert summary["status"] == "follow_up_required"
     assert [after[level]["passedRuns"] for level in ("1", "10", "50", "200")] == [5, 5, 5, 0]
     assert after["200"]["convergedAndAliveRuns"] == 5
-    assert after["200"]["responses"] == {"200": 495, "500": 505, "noResponse": 0, "other": 0}
+    assert after["200"]["responses"] == {
+        "200": 495, "500": 505, "noResponse": 0, "connectionError": 0, "other": 0,
+    }
     assert after["200"]["non200Causes"] == ["connection_limit"]
     assert [before[level]["passedRuns"] for level in ("1", "10", "50", "200")] == [5, 5, 0, 0]
     assert before["50"]["aliveAfterBurstRuns"] == 0

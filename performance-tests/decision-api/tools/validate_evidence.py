@@ -174,6 +174,8 @@ def _duplicate_run_cause(row: dict[str, str]) -> str:
         return "other"
     if int(row["no_response"]):
         return "no_response"
+    if int(row["connection_errors"]):
+        return "connection_error"
     failed = int(row["status_500"])
     if not failed:
         return "none"
@@ -195,6 +197,11 @@ def _check_concurrent_duplicate_runs(summary: dict, directory: Path) -> None:
     cells: dict[tuple[str, str], list[dict[str, str]]] = {}
     for row in rows:
         name = row["run"]
+        counted = sum(
+            int(row[column])
+            for column in ("status_200", "status_500", "no_response", "connection_errors", "status_other")
+        )
+        _same(f"{name}.requests", int(row["requests"]), counted)
         answered = int(row["status_200"]) == int(row["concurrency"]) == int(row["requests"])
         _same(f"{name}.all_answered_200", row["all_answered_200"] == "True", answered)
         _same(f"{name}.same_run_id", row["same_run_id"] == "True", int(row["distinct_run_ids"]) <= 1)
@@ -236,8 +243,8 @@ def _check_concurrent_duplicate_runs(summary: dict, directory: Path) -> None:
             "responses": {
                 key: sum(int(row[column]) for row in items)
                 for key, column in (
-                    ("200", "status_200"), ("500", "status_500"),
-                    ("noResponse", "no_response"), ("other", "status_other"),
+                    ("200", "status_200"), ("500", "status_500"), ("noResponse", "no_response"),
+                    ("connectionError", "connection_errors"), ("other", "status_other"),
                 )
             },
             "non200Causes": sorted({row["non_200_cause"] for row in items}),
@@ -271,6 +278,14 @@ def _check_concurrent_duplicate_runs(summary: dict, directory: Path) -> None:
         causes = {cause for cell in judged for cause in cell["non200Causes"]} - {"none"}
         status = "follow_up_required" if safe and causes <= {"connection_limit"} else "issue_found"
     _same("status", summary["status"], status)
+
+    # An earlier pass kept for the record: its table must be hash-checked like
+    # any other derived file, and the count quoted for it must be its row count.
+    superseded = summary.get("supersededMeasurement")
+    if superseded is not None:
+        listed = {item["path"] for item in summary["derivedEvidence"]}
+        _require(superseded["table"] in listed, "the superseded table has no recorded hash")
+        _same("supersededMeasurement.runs", superseded["runs"], len(_read_csv(directory / superseded["table"])))
 
 
 CHECKS: dict[str, Callable[[dict, Path], None]] = {
