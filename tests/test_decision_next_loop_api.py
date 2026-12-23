@@ -348,10 +348,15 @@ def test_next_loop_api_wires_repositories_and_commits_noop(
 def test_manual_next_loop_switch_off_rejects_before_any_sql(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    connection = RecordingConnection()
+    connections: list[RecordingConnection] = []
+
+    def fake_create_postgres_connection(_settings) -> RecordingConnection:
+        connections.append(RecordingConnection())
+        return connections[-1]
+
     monkeypatch.setattr(
         "app.decision.router.create_postgres_connection",
-        lambda _settings: connection,
+        fake_create_postgres_connection,
     )
     monkeypatch.setattr(
         "app.decision.router.create_clickhouse_client",
@@ -371,9 +376,8 @@ def test_manual_next_loop_switch_off_rejects_before_any_sql(
 
     assert response.status_code == 409
     assert response.json()["detail"] == "manual next-loop preparation is disabled"
-    assert connection.executed == []
-    assert connection.commit_count == 0
-    assert connection.rollback_count == 1
+    # Rejected before any SQL, so the request never opened a connection.
+    assert connections == []
 
 
 def test_manual_next_loop_api_persists_preparation_and_returns_pending_candidates(
