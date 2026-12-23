@@ -24,6 +24,13 @@ PROJECT = "loopad-decision-perf"
 # k6 exits with this code when a script calls exec.test.abort(), which the
 # scenarios use to stop the probes once the measured work has finished.
 K6_ABORTED_BY_SCRIPT = 108
+# How the connection sampler's own session names itself to PostgreSQL.
+SAMPLER_NAME = "perf-connection-sampler"
+# Sessions that belong to the measurement, not to the application under test.
+HARNESS_SESSIONS = f"('psql', '{SAMPLER_NAME}')"
+# The application_name the API gives the sessions of its connection pool
+# (app/db.py, DECISION_POSTGRES_POOL_APPLICATION_NAME).
+POOL_SESSION_NAME = "loopad-decision-pool"
 
 
 def run(command: list[str], *, check: bool = True, **kwargs) -> subprocess.CompletedProcess:
@@ -70,6 +77,24 @@ HARNESS_PATHS = (
 )
 
 
+def connection_sample_query(*, interval_seconds: float, pool_sessions: bool = False) -> str:
+    """The psql input that prints one line of connection counts every interval."""
+    counts = [
+        "count(*)",
+        "count(*) FILTER (WHERE state <> 'idle')",
+        "count(*) FILTER (WHERE wait_event_type = 'Lock')",
+    ]
+    if pool_sessions:
+        counts.append(f"count(*) FILTER (WHERE application_name = '{POOL_SESSION_NAME}')")
+    return (
+        "SELECT round(extract(epoch FROM clock_timestamp())::numeric, 3), "
+        + ", ".join(counts)
+        + " FROM pg_stat_activity "
+        f"WHERE backend_type = 'client backend' AND application_name NOT IN {HARNESS_SESSIONS} "
+        f"\\watch {interval_seconds}\n"
+    )
+
+
 def harness_commit() -> str:
     """The commit the measurement code is at; an error if it has uncommitted changes."""
     dirty = run(
@@ -103,6 +128,8 @@ class Stack:
 
     image: str
     output_dir: Path
+    # LOOPAD_DECISION_POSTGRES_POOL_SIZE for the API; None leaves it unset.
+    api_pool_size: int | None = None
 
     def _compose(self, *args: str) -> list[str]:
         command = ["docker", "compose", "--project-name", PROJECT]
@@ -113,7 +140,9 @@ class Stack:
     def _env(self) -> dict[str, str]:
         return os.environ | {
             "PERF_API_IMAGE": self.image,
-            "PERF_OUTPUT_DIR": str(self.output_dir),
+            # Absolute: compose reads a relative path without "./" as a volume name.
+            "PERF_OUTPUT_DIR": str(self.output_dir.resolve()),
+            "PERF_DECISION_POSTGRES_POOL_SIZE": "" if self.api_pool_size is None else str(self.api_pool_size),
         }
 
     def compose(self, *args: str, check: bool = True, log: str | None = None) -> subprocess.CompletedProcess:
@@ -152,25 +181,25 @@ class Stack:
         arguments += ["k6", "run", "--out", f"json=/out/{points}", f"/scripts/{script}"]
         return self.compose(*arguments, check=False, log=log).returncode
 
-    def start_connection_sampler(self, *, interval_seconds: float = 0.1) -> subprocess.Popen:
-        """Sample PostgreSQL client connections into connections.log until terminated.
+    def start_connection_sampler(
+        self, *, interval_seconds: float = 0.1, log: str = "connections.log", pool_sessions: bool = False
+    ) -> subprocess.Popen:
+        """Sample PostgreSQL client connections into a log file until terminated.
 
         Each line is: epoch seconds, client connections, connections not idle,
-        connections waiting on a lock. The sampler's own connection is excluded
-        from the counts but does occupy one of the server's connection slots.
+        connections waiting on a lock. With pool_sessions a fifth value
+        follows: how many of the connections are sessions of the API's
+        connection pool. The measurement's own sessions (this sampler and the
+        runner's psql calls) are excluded from the counts; the sampler does
+        occupy one of the server's connection slots while it runs.
+        Stop it with stop_connection_sampler.
         """
-        query = (
-            "SELECT round(extract(epoch FROM clock_timestamp())::numeric, 3), count(*), "
-            "count(*) FILTER (WHERE state <> 'idle'), "
-            "count(*) FILTER (WHERE wait_event_type = 'Lock') "
-            "FROM pg_stat_activity "
-            "WHERE backend_type = 'client backend' AND pid <> pg_backend_pid() "
-            f"\\watch {interval_seconds}\n"
-        )
-        handle = (self.output_dir / "connections.log").open("w")
+        query = connection_sample_query(interval_seconds=interval_seconds, pool_sessions=pool_sessions)
+        handle = (self.output_dir / log).open("w")
         sampler = subprocess.Popen(
             self._compose(
-                "exec", "-T", "postgres", "psql", "--username", "loopad", "--dbname", "loopad",
+                "exec", "-T", "--env", f"PGAPPNAME={SAMPLER_NAME}", "postgres",
+                "psql", "--username", "loopad", "--dbname", "loopad",
                 "--tuples-only", "--no-align", "--field-separator", ",",
             ),
             stdin=subprocess.PIPE, stdout=handle, stderr=subprocess.STDOUT, env=self._env(), text=True,
@@ -179,6 +208,20 @@ class Stack:
         sampler.stdin.write(query)
         sampler.stdin.flush()
         return sampler
+
+    def stop_connection_sampler(self, sampler: subprocess.Popen) -> None:
+        """Stop a sampler and end its database session.
+
+        Terminating the docker client is not enough: psql keeps running inside
+        the container, holding a connection slot and repeating its query. A
+        stack that starts one sampler per cell would collect them.
+        """
+        sampler.terminate()
+        sampler.wait(timeout=30)
+        self.psql(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+            f"WHERE application_name = '{SAMPLER_NAME}'"
+        )
 
     def psql(self, query: str) -> str:
         result = self.compose(
@@ -207,14 +250,17 @@ class Stack:
         rows = self.psql(
             "SELECT state || '/' || coalesce(wait_event_type, '-'), count(*) "
             "FROM pg_stat_activity "
-            "WHERE backend_type = 'client backend' AND pid <> pg_backend_pid() "
-            "AND application_name <> 'psql' "
+            f"WHERE backend_type = 'client backend' AND application_name NOT IN {HARNESS_SESSIONS} "
             "GROUP BY 1 ORDER BY 1"
         )
         return {key: int(count) for key, _, count in (row.partition("|") for row in rows.splitlines() if row)}
 
-    def save_api_logs(self) -> None:
-        self.compose("logs", "--no-color", "decision-api", log="api.log")
+    def save_api_logs(self, *, log: str = "api.log", since: str | None = None) -> None:
+        """Save the API container's log; since is an RFC 3339 time to start from."""
+        arguments = ["logs", "--no-color"]
+        if since is not None:
+            arguments += ["--since", since]
+        self.compose(*arguments, "decision-api", log=log)
 
     def api_container_state(self) -> dict[str, object]:
         """Whether the API container survived the run (restarts, OOM kill)."""

@@ -407,11 +407,8 @@ def test_run_api_rejects_preparation_activation_when_manual_switch_is_off(
     )
 
     assert response.status_code == 409
-    connection = connections[0]
-    assert connection.executed == []
-    assert connection.commit_count == 0
-    assert connection.rollback_count == 1
-    assert connection.close_count == 1
+    # Rejected before any SQL, so the request never opened a connection.
+    assert connections == []
 
 
 def test_run_api_activates_dashboard_approval_fixture_with_lineage_and_retry() -> None:

@@ -11,6 +11,7 @@ def main() -> None:
         "app.main:app",
         host="0.0.0.0",
         port=settings.port,
+        timeout_keep_alive=settings.http_keep_alive_seconds,
     )
 
 

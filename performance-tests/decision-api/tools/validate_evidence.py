@@ -288,9 +288,231 @@ def _check_concurrent_duplicate_runs(summary: dict, directory: Path) -> None:
         _same("supersededMeasurement.runs", superseded["runs"], len(_read_csv(directory / superseded["table"])))
 
 
+# --- connection-pool-v1 ------------------------------------------------------
+
+CONNECTION_POOL_CRITERIA = {
+    "durationSeconds": 30,
+    "requestTimeoutSeconds": 60,
+    "healthTimeoutMs": 5000,
+    "requiredRunsPerCell": 5,
+    "closeEnoughRatio": 0.95,
+    "clearlyFasterRatio": 1.05,
+    "baselineVariant": "baseline",
+    "noPoolVariant": "lazy-no-pool",
+    "poolVariants": {"pool-5": 5, "pool-10": 10, "pool-20": 20},
+    "referenceVariants": ["eager-pool-10"],
+}
+CONNECTION_POOL_CELLS = tuple(
+    f"{endpoint}/{level}" for endpoint in ("run_create", "evaluate") for level in (10, 50, 100, 200)
+)
+# Pool size column of each variant: no pool configured, pool turned off, or a size.
+CONNECTION_POOL_SIZES = {"baseline": "", "eager-pool-10": "10", "lazy-no-pool": "0"} | {
+    name: str(size) for name, size in CONNECTION_POOL_CRITERIA["poolVariants"].items()
+}
+CONNECTION_POOL_STATUS_COLUMNS = (
+    ("200", "status_200"), ("500", "status_500"), ("503", "status_503"), ("noResponse", "no_response"),
+    ("connectionError", "connection_errors"), ("other", "status_other"),
+)
+CONNECTION_POOL_AGGREGATES = (
+    ("throughputPerSecond", "throughput_per_second"), ("errorRatePercent", "error_rate_percent"),
+    ("latencyP50Ms", "latency_p50_ms"), ("latencyP95Ms", "latency_p95_ms"), ("latencyP99Ms", "latency_p99_ms"),
+    ("peakConnections", "peak_connections"), ("peakPoolConnections", "peak_pool_connections"),
+    ("peakOtherConnections", "peak_other_connections"),
+    ("healthP99Ms", "health_p99_ms"), ("healthMaxMs", "health_max_ms"),
+)
+
+
+def _connection_pool_decision(cells: dict[str, dict[str, dict]]) -> dict:
+    """The pre-registered rules, applied to the recomputed per-cell aggregates."""
+    criteria = CONNECTION_POOL_CRITERIA
+    pools = criteria["poolVariants"]
+    baseline, no_pool = criteria["baselineVariant"], criteria["noPoolVariant"]
+    required = [baseline, no_pool, *criteria["referenceVariants"], *pools]
+    missing = []
+    for name in sorted(required, key=list(CONNECTION_POOL_SIZES).index):
+        for key in CONNECTION_POOL_CELLS:
+            runs = cells.get(name, {}).get(key, {}).get("runs", 0)
+            if runs < criteria["requiredRunsPerCell"]:
+                missing.append(f"{name} {key}: {runs} of {criteria['requiredRunsPerCell']} runs")
+    if missing:
+        return {"status": "incomplete", "missing": missing}
+
+    def all_runs(name: str, field: str = "passedRuns") -> list[str]:
+        return [key for key in CONNECTION_POOL_CELLS if cells[name][key][field] == cells[name][key]["runs"]]
+
+    def median(name: str, key: str) -> float:
+        return cells[name][key]["throughputMedian"]
+
+    everywhere = list(CONNECTION_POOL_CELLS)
+    chosen = None
+    for name in sorted(pools, key=pools.get):
+        as_fast = all(
+            median(name, key) >= criteria["closeEnoughRatio"] * max(median(other, key) for other in pools)
+            for key in everywhere
+        )
+        if all_runs(name) == everywhere and as_fast:
+            chosen = name
+            break
+    clearly_faster, adopted = 0, False
+    if chosen is not None:
+        clearly_faster = sum(
+            median(chosen, key) >= criteria["clearlyFasterRatio"] * median(no_pool, key) for key in everywhere
+        )
+        never_slower = all(
+            median(chosen, key) >= criteria["closeEnoughRatio"] * median(no_pool, key) for key in everywhere
+        )
+        adopted = never_slower and clearly_faster >= len(everywhere) / 2
+    selected = chosen if adopted else no_pool
+    compared = all_runs(baseline, "allAnswered200Runs")
+    not_slower = all(
+        median(selected, key) >= criteria["closeEnoughRatio"] * median(baseline, key) for key in compared
+    )
+    baseline_ok = all_runs(baseline) == everywhere
+    selected_ok = all_runs(selected) == everywhere
+    if baseline_ok:
+        status = "no_issue_found"
+    else:
+        status = "passed" if selected_ok and not_slower else "fix_incomplete"
+    return {
+        "status": status,
+        "baselineMeetsCriteria": baseline_ok,
+        "poolSizeChosen": pools[chosen] if chosen else None,
+        "cellsWherePoolIsClearlyFaster": clearly_faster,
+        "poolAdopted": adopted,
+        "selectedVariant": selected,
+        "selectedMeetsCriteria": selected_ok,
+        "cellsComparedWithBaseline": compared,
+        "selectedNotSlowerThanBaseline": not_slower,
+    }
+
+
+def _check_connection_pool(summary: dict, directory: Path) -> None:
+    criteria = CONNECTION_POOL_CRITERIA
+    _require(
+        summary["criteria"] == criteria,
+        f"criteria differ from the pre-registered values: {summary['criteria']}",
+    )
+    rows = _read_csv(directory / "runs.csv")
+    grouped: dict[str, dict[str, list[dict[str, str]]]] = {}
+    per_run: dict[str, list[str]] = {}
+    for row in rows:
+        key = f"{row['endpoint']}/{row['vus']}"
+        name = f"{row['run']} {key}"
+        requests, succeeded = int(row["requests"]), int(row["status_200"])
+        _same(f"{name}.requests", requests, sum(int(row[column]) for _, column in CONNECTION_POOL_STATUS_COLUMNS))
+        _same(f"{name}.pool_size", row["pool_size"], CONNECTION_POOL_SIZES.get(row["variant"]))
+        _same(f"{name}.all_answered_200", row["all_answered_200"] == "True", 0 < requests == succeeded)
+        _close(f"{name}.error_rate_percent", float(row["error_rate_percent"]), 100 * (requests - succeeded) / requests)
+        # Only responses that arrived within the duration count, so the table's
+        # throughput can be lower than this bound but never higher.
+        _require(
+            float(row["throughput_per_second"]) <= succeeded / criteria["durationSeconds"] + 0.0015,
+            f"{name}.throughput_per_second is more than its {succeeded} successful responses allow",
+        )
+        # The pool's own sessions are counted apart from every other connection.
+        pooled, connections = int(row["peak_pool_connections"]), int(row["peak_connections"])
+        _require(
+            pooled <= connections,
+            f"{name}.peak_pool_connections {pooled} is more than its {connections} connections",
+        )
+        within_pool = ""
+        if row["pool_size"] not in ("", "0"):
+            within_pool = str(pooled <= int(row["pool_size"]))
+        else:
+            _require(pooled == 0, f"{name}.peak_pool_connections {pooled} for a variant without a pool")
+        _same(f"{name}.connections_within_pool", row["connections_within_pool"], within_pool)
+        healthy = (
+            int(row["health_requests"]) > 0
+            and int(row["health_non_200"]) == 0
+            and float(row["health_max_ms"]) < criteria["healthTimeoutMs"]
+        )
+        _same(f"{name}.health_within_timeout", row["health_within_timeout"] == "True", healthy)
+        flags = [row[column] for column in ("all_answered_200", "connections_within_pool", "health_within_timeout")]
+        _same(f"{name}.passed", row["passed"] == "True", all(flag == "True" for flag in flags if flag))
+        grouped.setdefault(row["variant"], {}).setdefault(key, []).append(row)
+        per_run.setdefault(row["run"], []).append(key)
+    for run, keys in per_run.items():
+        _require(sorted(keys) == sorted(CONNECTION_POOL_CELLS), f"{run} does not have every cell exactly once")
+
+    variants = summary["variants"]
+    _same("variants", sorted(variants), sorted(grouped))
+    recomputed: dict[str, dict[str, dict]] = {}
+    for variant, cells in grouped.items():
+        _same(f"{variant}.cells", sorted(variants[variant]["cells"]), sorted(cells))
+        for key, items in cells.items():
+            label = f"{variant} {key}"
+            recorded = variants[variant]["cells"][key]
+
+            def count(column: str, items: list[dict[str, str]] = items) -> int:
+                return sum(row[column] == "True" for row in items)
+
+            bounded = items[0]["connections_within_pool"] != ""
+            cell = {
+                "runs": len(items),
+                "passedRuns": count("passed"),
+                "allAnswered200Runs": count("all_answered_200"),
+                "connectionsWithinPoolRuns": count("connections_within_pool") if bounded else None,
+                "healthWithinTimeoutRuns": count("health_within_timeout"),
+                "responses": {
+                    status: sum(int(row[column]) for row in items)
+                    for status, column in CONNECTION_POOL_STATUS_COLUMNS
+                },
+                "connectionLimitErrors": sum(int(row["logged_connection_limit_errors"]) for row in items),
+            }
+            for field, value in cell.items():
+                _same(f"{label}.{field}", recorded[field], value)
+            for field, column in CONNECTION_POOL_AGGREGATES:
+                values = [float(row[column]) for row in items if row[column] != ""]
+                if not values:
+                    _same(f"{label}.{field}", recorded[field], None)
+                    continue
+                _require(recorded[field] is not None, f"{label}.{field} is missing from the summary")
+                for statistic, function in (("median", statistics.median), ("min", min), ("max", max)):
+                    _close(f"{label}.{field}.{statistic}", recorded[field][statistic], function(values))
+            cell["throughputMedian"] = statistics.median(float(row["throughput_per_second"]) for row in items)
+            recomputed.setdefault(variant, {})[key] = cell
+
+    decision = _connection_pool_decision(recomputed)
+    _same("decision", summary["decision"], decision)
+    _same("status", summary["status"], decision["status"])
+
+    # Bursts of experiment 2 repeated afterwards, kept for the record: the
+    # table must be hash-checked, each row must agree with itself, and the
+    # counts quoted per variant must be the table's.
+    check = summary.get("burstCheck")
+    if check is not None:
+        listed = {item["path"] for item in summary["derivedEvidence"]}
+        _require(check["path"] in listed, "the burst check table has no recorded hash")
+        counted: dict[str, dict] = {}
+        for row in _read_csv(directory / check["path"]):
+            label = row["run"]
+            requests, answered = int(row["requests"]), int(row["status_200"])
+            _same(f"{label}.all_answered_200", row["all_answered_200"] == "True", answered == requests)
+            _same(
+                f"{label}.passed",
+                row["passed"] == "True",
+                all(row[name] == "True" for name in
+                    ("all_answered_200", "same_run_id", "rows_complete", "alive_after_burst")),
+            )
+            variant = counted.setdefault(
+                row["variant"],
+                {"commit": row["commit"], "concurrency": set(), "bursts": 0, "passedBursts": 0,
+                 "requests": 0, "non200Responses": 0},
+            )
+            variant["concurrency"].add(int(row["concurrency"]))
+            variant["bursts"] += 1
+            variant["passedBursts"] += row["passed"] == "True"
+            variant["requests"] += requests
+            variant["non200Responses"] += requests - answered
+        for variant in counted.values():
+            variant["concurrency"] = sorted(variant["concurrency"])
+        _same("burstCheck.variants", check["variants"], counted)
+
+
 CHECKS: dict[str, Callable[[dict, Path], None]] = {
     "event-loop-blocking-v1": _check_event_loop_blocking,
     "concurrent-duplicate-runs-v1": _check_concurrent_duplicate_runs,
+    "connection-pool-v1": _check_connection_pool,
 }
 
 

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
-from collections.abc import Iterator
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from json import JSONDecodeError
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.concurrency import run_in_threadpool
@@ -178,12 +181,97 @@ ad_experiment_router = APIRouter(
 )
 
 
-def get_promotion_run_service(request: Request) -> Iterator[PromotionRunService]:
-    settings = get_settings(request)
-    connection = create_postgres_connection(settings)
-    executor = PsycopgPostgresExecutor(connection)
-    audience_snapshot_repository = AudienceSnapshotRepository(executor)
+class _DeferredConnection:
+    """A request's PostgreSQL connection, taken when it is first used.
+
+    Dependencies are resolved before the endpoint has a worker thread for its
+    service call. If the connection were taken then, a request waiting for a
+    thread would hold a connection it cannot use yet, and with a pool the
+    waiting requests could fill every thread while the request that holds a
+    connection never gets one to finish on. Taken on first use, the connection
+    belongs to a request only while a thread is working for it.
+    """
+
+    def __init__(
+        self,
+        acquire: Callable[[], Any],
+        release: Callable[[Any], None],
+    ) -> None:
+        self._acquire = acquire
+        self._release = release
+        self._connection: Any = None
+        self._lock = threading.Lock()
+
+    def _taken(self) -> Any:
+        with self._lock:
+            if self._connection is None:
+                self._connection = self._acquire()
+            return self._connection
+
+    def cursor(self, *args: Any, **kwargs: Any) -> Any:
+        return self._taken().cursor(*args, **kwargs)
+
+    def __getattr__(self, name: str) -> Any:
+        # Anything else a repository asks of a connection.
+        return getattr(self._taken(), name)
+
+    def commit(self) -> None:
+        if self._connection is not None:
+            self._connection.commit()
+
+    def rollback(self) -> None:
+        if self._connection is not None:
+            self._connection.rollback()
+
+    def close(self) -> None:
+        """Give the connection back: to the pool, or closed if there is none."""
+
+        connection, self._connection = self._connection, None
+        if connection is not None:
+            self._release(connection)
+
+
+@contextmanager
+def _request_transaction(request: Request) -> Iterator[_DeferredConnection]:
+    """One PostgreSQL transaction for one request.
+
+    Commits when the request succeeds, rolls back when it fails, and always
+    gives the connection back. The connection comes from the application's
+    pool when there is one, and is opened for this request otherwise.
+    """
+
+    pool = _decision_postgres_pool(request)
+    if pool is None:
+        settings = get_settings(request)
+        transaction = _DeferredConnection(
+            lambda: create_postgres_connection(settings),
+            lambda opened: opened.close(),
+        )
+    else:
+        transaction = _DeferredConnection(pool.getconn, pool.putconn)
     try:
+        yield transaction
+        transaction.commit()
+    except Exception:
+        transaction.rollback()
+        raise
+    finally:
+        transaction.close()
+
+
+@contextmanager
+def _clickhouse_client(settings: Any) -> Iterator[Any]:
+    client = create_clickhouse_client(settings)
+    try:
+        yield client
+    finally:
+        _close_clickhouse_client(client)
+
+
+def get_promotion_run_service(request: Request) -> Iterator[PromotionRunService]:
+    with _request_transaction(request) as connection:
+        executor = PsycopgPostgresExecutor(connection)
+        audience_snapshot_repository = AudienceSnapshotRepository(executor)
         yield PromotionRunService(
             promotion_repository=PromotionRepository(executor),
             promotion_analysis_repository=PromotionAnalysisRepository(executor),
@@ -199,22 +287,17 @@ def get_promotion_run_service(request: Request) -> Iterator[PromotionRunService]
             run_audience_binding_repository=audience_snapshot_repository,
             manual_activation_enabled=_manual_next_loop_enabled(request),
         )
-        connection.commit()
-    except Exception:
-        connection.rollback()
-        raise
-    finally:
-        connection.close()
 
 
 def get_segment_assignment_service(
     request: Request,
 ) -> Iterator[SegmentAssignmentService]:
     settings = get_settings(request)
-    connection = create_postgres_connection(settings)
-    clickhouse_client = create_clickhouse_client(settings)
-    executor = PsycopgPostgresExecutor(connection)
-    try:
+    with (
+        _clickhouse_client(settings) as clickhouse_client,
+        _request_transaction(request) as connection,
+    ):
+        executor = PsycopgPostgresExecutor(connection)
         yield SegmentAssignmentService(
             promotion_run_repository=PromotionRunRepository(executor),
             ad_experiment_repository=AdExperimentRepository(executor),
@@ -237,23 +320,17 @@ def get_segment_assignment_service(
             ),
             randomization_salt=settings.segment_holdout_randomization_salt,
         )
-        connection.commit()
-    except Exception:
-        connection.rollback()
-        raise
-    finally:
-        connection.close()
-        _close_clickhouse_client(clickhouse_client)
 
 
 def get_ad_experiment_evaluation_service(
     request: Request,
 ) -> Iterator[AdExperimentEvaluationService]:
     settings = get_settings(request)
-    connection = create_postgres_connection(settings)
-    clickhouse_client = create_clickhouse_client(settings)
-    executor = PsycopgPostgresExecutor(connection)
-    try:
+    with (
+        _clickhouse_client(settings) as clickhouse_client,
+        _request_transaction(request) as connection,
+    ):
+        executor = PsycopgPostgresExecutor(connection)
         yield AdExperimentEvaluationService(
             ad_experiment_repository=AdExperimentRepository(executor),
             promotion_run_repository=PromotionRunRepository(executor),
@@ -262,26 +339,20 @@ def get_ad_experiment_evaluation_service(
                 clickhouse_client,
             ),
         )
-        connection.commit()
-    except Exception:
-        connection.rollback()
-        raise
-    finally:
-        connection.close()
-        _close_clickhouse_client(clickhouse_client)
 
 
 def get_promotion_run_evaluation_service(
     request: Request,
 ) -> Iterator[PromotionRunEvaluationService]:
     settings = get_settings(request)
-    connection = create_postgres_connection(settings)
-    clickhouse_client = create_clickhouse_client(settings)
-    executor = PsycopgPostgresExecutor(connection)
-    ad_experiment_repository = AdExperimentRepository(executor)
-    promotion_run_repository = PromotionRunRepository(executor)
-    promotion_evaluation_repository = PromotionEvaluationRepository(executor)
-    try:
+    with (
+        _clickhouse_client(settings) as clickhouse_client,
+        _request_transaction(request) as connection,
+    ):
+        executor = PsycopgPostgresExecutor(connection)
+        ad_experiment_repository = AdExperimentRepository(executor)
+        promotion_run_repository = PromotionRunRepository(executor)
+        promotion_evaluation_repository = PromotionEvaluationRepository(executor)
         ad_experiment_evaluation_service = AdExperimentEvaluationService(
             ad_experiment_repository=ad_experiment_repository,
             promotion_run_repository=promotion_run_repository,
@@ -296,29 +367,22 @@ def get_promotion_run_evaluation_service(
             promotion_evaluation_repository=promotion_evaluation_repository,
             ad_experiment_evaluation_service=ad_experiment_evaluation_service,
         )
-        connection.commit()
-    except Exception:
-        connection.rollback()
-        raise
-    finally:
-        connection.close()
-        _close_clickhouse_client(clickhouse_client)
 
 
 def get_next_loop_service(request: Request) -> Iterator[NextLoopService]:
     settings = get_settings(request)
-    connection = create_postgres_connection(settings)
-    clickhouse_client = None
-    executor = PsycopgPostgresExecutor(connection)
-    promotion_repository = PromotionRepository(executor)
-    promotion_run_repository = PromotionRunRepository(executor)
-    ad_experiment_repository = AdExperimentRepository(executor)
-    promotion_evaluation_repository = PromotionEvaluationRepository(executor)
-    next_loop_preparation_repository = SerializedNextLoopPreparationRepository(
-        executor
-    )
-    try:
-        clickhouse_client = create_clickhouse_client(settings)
+    with (
+        _clickhouse_client(settings) as clickhouse_client,
+        _request_transaction(request) as connection,
+    ):
+        executor = PsycopgPostgresExecutor(connection)
+        promotion_repository = PromotionRepository(executor)
+        promotion_run_repository = PromotionRunRepository(executor)
+        ad_experiment_repository = AdExperimentRepository(executor)
+        promotion_evaluation_repository = PromotionEvaluationRepository(executor)
+        next_loop_preparation_repository = SerializedNextLoopPreparationRepository(
+            executor
+        )
         analysis_executor = AnalysisPostgresExecutor(connection)
         analysis_user_behavior_vector_repository = AnalysisUserBehaviorVectorRepository(
             clickhouse_client
@@ -442,13 +506,6 @@ def get_next_loop_service(request: Request) -> Iterator[NextLoopService]:
             run_creator=run_creator,
             manual_prepare_enabled=_manual_next_loop_enabled(request),
         )
-        connection.commit()
-    except Exception:
-        connection.rollback()
-        raise
-    finally:
-        connection.close()
-        _close_clickhouse_client(clickhouse_client)
 
 
 @router.post(
@@ -776,6 +833,15 @@ async def _parse_next_loop_request(request: Request) -> NextLoopRequest:
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=jsonable_encoder(exc.errors()),
         ) from exc
+
+
+def _decision_postgres_pool(request: Request) -> Any:
+    # None when the application runs without a pool (pool size 0, tests).
+    return getattr(
+        getattr(getattr(request, "app", None), "state", None),
+        "decision_postgres_pool",
+        None,
+    )
 
 
 def _manual_next_loop_enabled(request: Request) -> bool:

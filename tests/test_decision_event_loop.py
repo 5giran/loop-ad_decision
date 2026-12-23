@@ -11,6 +11,7 @@ from __future__ import annotations
 import threading
 
 import anyio
+import anyio.to_thread
 import httpx
 import pytest
 
@@ -112,6 +113,24 @@ async def _call_health_during(app, service: BlockingService, path: str) -> dict[
             responses["health"] = await client.get("/health")
             service.release.set()
     return responses
+
+
+def test_health_is_served_while_every_worker_thread_is_busy():
+    # /health must not need a worker thread. When every thread is taken by a
+    # slow service call, a health check that queues for one waits as long as
+    # those calls do, and the load balancer sees a service that is down.
+    service = BlockingService(PromotionNotFoundError("promotion not found: promotion-1"))
+    app = _app()
+    app.dependency_overrides[get_promotion_run_service] = lambda: service
+
+    async def scenario() -> dict[str, httpx.Response]:
+        anyio.to_thread.current_default_thread_limiter().total_tokens = 1
+        return await _call_health_during(app, service, "/decision/v1/promotions/promotion-1/runs")
+
+    responses = anyio.run(scenario)
+
+    assert responses["health"].status_code == 200
+    assert service.released_while_blocked is True
 
 
 @pytest.mark.parametrize(("dependency", "path", "error"), CASES)

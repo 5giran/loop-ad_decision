@@ -23,6 +23,16 @@ GENERATION_RETRY_BACKOFF_SECONDS = (60, 300, 900)
 GENERATION_PROVIDER_TIMEOUT_SECONDS = 30
 GENERATION_DB_OPERATION_TIMEOUT_SECONDS = 5
 GENERATION_SHUTDOWN_GRACE_SECONDS = 20
+# PostgreSQL connections kept open for the Decision endpoints. 0 turns the
+# pool off: each request then opens and closes its own connection. Five is the
+# size the connection-pool experiment chose for one API process on 1 vCPU
+# (performance-tests/decision-api/evidence/experiments/connection-pool-v1).
+DECISION_POSTGRES_POOL_SIZE = 5
+# How long the server keeps an idle HTTP connection open. It has to be longer
+# than the idle timeout of the load balancer in front of it (60 seconds by
+# default for an Application Load Balancer); otherwise the server can close a
+# connection just as the load balancer sends a request on it.
+HTTP_KEEP_ALIVE_SECONDS = 75
 
 
 class SettingsError(RuntimeError):
@@ -72,6 +82,8 @@ class Settings:
     generation_shutdown_grace_seconds: int = GENERATION_SHUTDOWN_GRACE_SECONDS
     segment_performance_model_path: str | None = None
     segment_holdout_randomization_salt: str | None = None
+    decision_postgres_pool_size: int = DECISION_POSTGRES_POOL_SIZE
+    http_keep_alive_seconds: int = HTTP_KEEP_ALIVE_SECONDS
 
 
 REQUIRED_ENV_NAMES = (
@@ -138,6 +150,18 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
             source,
             "SEGMENT_HOLDOUT_RANDOMIZATION_SALT",
         ),
+        decision_postgres_pool_size=_read_optional_int(
+            source,
+            "LOOPAD_DECISION_POSTGRES_POOL_SIZE",
+            default=DECISION_POSTGRES_POOL_SIZE,
+            minimum=0,
+        ),
+        http_keep_alive_seconds=_read_optional_int(
+            source,
+            "LOOPAD_HTTP_KEEP_ALIVE_SECONDS",
+            default=HTTP_KEEP_ALIVE_SECONDS,
+            minimum=1,
+        ),
     )
     _validate_generation_settings(settings)
     return settings
@@ -166,6 +190,25 @@ def _read_positive_int(source: Mapping[str, str], name: str) -> int:
         raise SettingsError(f"{name} must be a positive integer") from exc
     if value <= 0:
         raise SettingsError(f"{name} must be a positive integer")
+    return value
+
+
+def _read_optional_int(
+    source: Mapping[str, str],
+    name: str,
+    *,
+    default: int,
+    minimum: int,
+) -> int:
+    raw_value = _read_optional(source, name)
+    if raw_value is None:
+        return default
+    try:
+        value = int(raw_value)
+    except ValueError as exc:
+        raise SettingsError(f"{name} must be an integer of at least {minimum}") from exc
+    if value < minimum:
+        raise SettingsError(f"{name} must be an integer of at least {minimum}")
     return value
 
 
