@@ -12,7 +12,12 @@
 // Each virtual user first makes one /health call, so its connection is open
 // before the race, then waits for a shared start time.
 //
-// Environment: API_URL, PROMOTION, CONCURRENCY, GATE_SECONDS.
+// A request that gets no response within REQUEST_TIMEOUT_SECONDS is recorded
+// with status 0. The timeout is far above any working response time, so a 0
+// means the server stopped answering, not that it was slow.
+//
+// Environment: API_URL, PROMOTION, CONCURRENCY, GATE_SECONDS,
+// REQUEST_TIMEOUT_SECONDS.
 import http from 'k6/http';
 import exec from 'k6/execution';
 import { sleep } from 'k6';
@@ -23,8 +28,9 @@ const PROMOTION = __ENV.PROMOTION;
 const CONCURRENCY = Number(__ENV.CONCURRENCY);
 // Time for every virtual user to start and open its connection.
 const GATE_SECONDS = Number(__ENV.GATE_SECONDS || 5);
+const REQUEST_TIMEOUT_SECONDS = Number(__ENV.REQUEST_TIMEOUT_SECONDS || 120);
 
-const PATIENT = '600s';
+const PATIENT = `${REQUEST_TIMEOUT_SECONDS}s`;
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 const PREFIX = PROMOTION.replace(/_promotion$/, '');
 const A = `${PREFIX}_segment_a`;
@@ -46,7 +52,7 @@ export const options = {
       executor: 'per-vu-iterations',
       vus: CONCURRENCY,
       iterations: 1,
-      maxDuration: PATIENT,
+      maxDuration: `${GATE_SECONDS + REQUEST_TIMEOUT_SECONDS + 30}s`,
     },
   },
   summaryTrendStats: ['min', 'med', 'p(95)', 'p(99)', 'max', 'count'],

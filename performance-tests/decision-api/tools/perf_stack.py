@@ -187,6 +187,32 @@ class Stack:
         )
         return result.stdout.strip()
 
+    def api_answers_health(self, *, timeout_seconds: int = 5) -> bool:
+        """Whether the API answers /health in time, asked from inside its own container."""
+        probe = (
+            "import urllib.request; "
+            f"urllib.request.urlopen('http://127.0.0.1:8080/health', timeout={timeout_seconds}).read()"
+        )
+        try:
+            result = subprocess.run(
+                self._compose("exec", "-T", "decision-api", "python", "-c", probe),
+                env=self._env(), capture_output=True, timeout=timeout_seconds + 20, check=False,
+            )
+        except subprocess.TimeoutExpired:
+            return False
+        return result.returncode == 0
+
+    def database_sessions(self) -> dict[str, int]:
+        """Client sessions by state and wait type, such as 'active/Lock' or 'idle in transaction/Client'."""
+        rows = self.psql(
+            "SELECT state || '/' || coalesce(wait_event_type, '-'), count(*) "
+            "FROM pg_stat_activity "
+            "WHERE backend_type = 'client backend' AND pid <> pg_backend_pid() "
+            "AND application_name <> 'psql' "
+            "GROUP BY 1 ORDER BY 1"
+        )
+        return {key: int(count) for key, _, count in (row.partition("|") for row in rows.splitlines() if row)}
+
     def save_api_logs(self) -> None:
         self.compose("logs", "--no-color", "decision-api", log="api.log")
 
