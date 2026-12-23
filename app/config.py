@@ -24,8 +24,10 @@ GENERATION_PROVIDER_TIMEOUT_SECONDS = 30
 GENERATION_DB_OPERATION_TIMEOUT_SECONDS = 5
 GENERATION_SHUTDOWN_GRACE_SECONDS = 20
 # PostgreSQL connections kept open for the Decision endpoints. 0 turns the
-# pool off: each request then opens and closes its own connection.
-DECISION_POSTGRES_POOL_SIZE = 10
+# pool off: each request then opens and closes its own connection. Five is the
+# size the connection-pool experiment chose for one API process on 1 vCPU
+# (performance-tests/decision-api/evidence/experiments/connection-pool-v1).
+DECISION_POSTGRES_POOL_SIZE = 5
 # How long the server keeps an idle HTTP connection open. It has to be longer
 # than the idle timeout of the load balancer in front of it (60 seconds by
 # default for an Application Load Balancer); otherwise the server can close a

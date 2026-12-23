@@ -23,9 +23,11 @@ def _env(**overrides: str) -> dict[str, str]:
 # --- settings ----------------------------------------------------------------
 
 
-def test_the_pool_size_has_a_default():
-    assert load_settings(_env()).decision_postgres_pool_size == DECISION_POSTGRES_POOL_SIZE
-    assert DECISION_POSTGRES_POOL_SIZE > 0
+def test_the_default_pool_size_is_the_one_the_connection_pool_experiment_chose():
+    # performance-tests/decision-api/evidence/experiments/connection-pool-v1:
+    # five connections met every criterion and were the fastest of 5, 10 and 20.
+    assert DECISION_POSTGRES_POOL_SIZE == 5
+    assert load_settings(_env()).decision_postgres_pool_size == 5
 
 
 def test_the_pool_size_can_be_set_from_the_environment():
