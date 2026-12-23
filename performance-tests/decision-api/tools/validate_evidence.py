@@ -157,8 +157,125 @@ def _check_event_loop_blocking(summary: dict, directory: Path) -> None:
         _same(f"{run_name}.health_during_count", int(table_row["health_during_count"]), len(during))
 
 
+# --- concurrent-duplicate-runs-v1 --------------------------------------------
+
+DUPLICATE_RUN_CRITERIA = {
+    "expectedRows": {"promotionRuns": 1, "adExperiments": 2, "runTargetBindings": 2},
+    "requestTimeoutSeconds": 120,
+    "healthProbeTimeoutSeconds": 5,
+    "requiredRunsPerCell": 5,
+    "judgedVariant": "after",
+}
+DUPLICATE_RUN_LEVELS = (1, 10, 50, 200)
+
+
+def _duplicate_run_cause(row: dict[str, str]) -> str:
+    if int(row["status_other"]):
+        return "other"
+    if int(row["no_response"]):
+        return "no_response"
+    failed = int(row["status_500"])
+    if not failed:
+        return "none"
+    explained = (
+        int(row["logged_http_500"]) == failed
+        and int(row["logged_connection_limit_errors"]) == failed
+        and int(row["logged_exceptions"]) == failed
+    )
+    return "connection_limit" if explained else "other"
+
+
+def _check_concurrent_duplicate_runs(summary: dict, directory: Path) -> None:
+    _require(
+        summary["criteria"] == DUPLICATE_RUN_CRITERIA,
+        f"criteria differ from the pre-registered values: {summary['criteria']}",
+    )
+    expected = DUPLICATE_RUN_CRITERIA["expectedRows"]
+    rows = _read_csv(directory / "runs.csv")
+    cells: dict[tuple[str, str], list[dict[str, str]]] = {}
+    for row in rows:
+        name = row["run"]
+        answered = int(row["status_200"]) == int(row["concurrency"]) == int(row["requests"])
+        _same(f"{name}.all_answered_200", row["all_answered_200"] == "True", answered)
+        _same(f"{name}.same_run_id", row["same_run_id"] == "True", int(row["distinct_run_ids"]) <= 1)
+        counts_match = (
+            int(row["db_promotion_runs"]) == expected["promotionRuns"]
+            and int(row["db_ad_experiments"]) == expected["adExperiments"]
+            and int(row["db_run_target_bindings"]) == expected["runTargetBindings"]
+        )
+        # The table does not hold the stored run id, so only one direction can be
+        # recomputed: rows cannot be complete unless the counts are the expected ones.
+        _require(
+            row["rows_complete"] != "True" or counts_match,
+            f"{name}.rows_complete is True but the stored row counts are not the expected ones",
+        )
+        flags = [row[key] == "True" for key in ("all_answered_200", "same_run_id", "rows_complete", "alive_after_burst")]
+        _same(f"{name}.passed", row["passed"] == "True", all(flags))
+        _same(f"{name}.non_200_cause", row["non_200_cause"], _duplicate_run_cause(row))
+        cells.setdefault((row["variant"], row["concurrency"]), []).append(row)
+
+    variants = summary["variants"]
+    _same("variants", sorted(variants), sorted({variant for variant, _ in cells}))
+    recomputed: dict[str, dict[str, dict]] = {}
+    for (variant, level), items in cells.items():
+        label = f"{variant}.{level}"
+        recorded = variants[variant]["levels"].get(level)
+        _require(recorded is not None, f"{label} has measured bursts but is missing from the summary")
+
+        def count(*columns: str, items: list[dict[str, str]] = items) -> int:
+            return sum(all(row[column] == "True" for column in columns) for row in items)
+
+        cell = {
+            "runs": len(items),
+            "passedRuns": count("passed"),
+            "allAnswered200Runs": count("all_answered_200"),
+            "sameRunIdRuns": count("same_run_id"),
+            "rowsCompleteRuns": count("rows_complete"),
+            "aliveAfterBurstRuns": count("alive_after_burst"),
+            "convergedAndAliveRuns": count("same_run_id", "rows_complete", "alive_after_burst"),
+            "responses": {
+                key: sum(int(row[column]) for row in items)
+                for key, column in (
+                    ("200", "status_200"), ("500", "status_500"),
+                    ("noResponse", "no_response"), ("other", "status_other"),
+                )
+            },
+            "non200Causes": sorted({row["non_200_cause"] for row in items}),
+        }
+        for key, value in cell.items():
+            _same(f"{label}.{key}", recorded[key], value)
+        for key, column in (
+            ("latencyP50Ms", "latency_p50_ms"), ("latencyMaxMs", "latency_max_ms"),
+            ("peakConnections", "peak_connections"), ("lostInsertRace", "lost_insert_race"),
+        ):
+            values = [float(row[column]) for row in items]
+            for statistic, function in (("median", statistics.median), ("min", min), ("max", max)):
+                _close(f"{label}.{key}.{statistic}", recorded[key][statistic], function(values))
+        recomputed.setdefault(variant, {})[level] = cell
+    for variant, details in variants.items():
+        _same(f"{variant}.levels", sorted(details["levels"]), sorted(recomputed[variant]))
+        _same(
+            f"{variant}.passed",
+            details["passed"],
+            all(cell["passedRuns"] == cell["runs"] for cell in recomputed[variant].values()),
+        )
+
+    # The pre-registered outcome rule, applied to the judged variant only.
+    judged = [recomputed.get("after", {}).get(str(level)) for level in DUPLICATE_RUN_LEVELS]
+    if any(cell is None or cell["runs"] < DUPLICATE_RUN_CRITERIA["requiredRunsPerCell"] for cell in judged):
+        status = "incomplete"
+    elif all(cell["passedRuns"] == cell["runs"] for cell in judged):
+        status = "no_issue_found"
+    else:
+        safe = all(cell["convergedAndAliveRuns"] == cell["runs"] for cell in judged)
+        causes = {cause for cell in judged for cause in cell["non200Causes"]} - {"none"}
+        status = "follow_up_required" if safe and causes <= {"connection_limit"} else "issue_found"
+    _same("status", summary["status"], status)
+
+
 CHECKS: dict[str, Callable[[dict, Path], None]] = {
     "event-loop-blocking-v1": _check_event_loop_blocking,
+    "concurrent-duplicate-runs-v1": _check_concurrent_duplicate_runs,
 }
 
 
