@@ -788,8 +788,8 @@ class AudienceSnapshotRepository:
                    AND excluded.final_snapshot_id = binding.final_snapshot_id
                    AND excluded.state = 'consumed')
                     AS active_reservation_count,
-                NOT EXISTS (
-                    SELECT 1
+                0 = (
+                    SELECT count(*)
                     FROM segment_audience_members AS member
                     WHERE member.snapshot_id = binding.final_snapshot_id
                       AND NOT EXISTS (
