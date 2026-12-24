@@ -12,6 +12,7 @@
 | `hang-diagnosis.txt` | API가 멈췄을 때 채취한 DB 세션과 Python 스택. 판정에는 쓰지 않는다 |
 | `background-connections-diagnosis.txt` | 요청이 없을 때 API가 풀 밖에서 연 PostgreSQL 세션의 목록. 판정에는 쓰지 않는다 |
 | `duplicate-burst-check.csv` | 실험 2의 버스트를 실험 3 뒤에 다시 실행한 결과. 버스트 하나당 한 행. 판정에는 쓰지 않는다 |
+| `pool-recovery-check.csv` | 풀의 세션을 전부 끊은 뒤 첫 요청과 그다음 요청의 상태 코드와 응답 시간. 시도 하나당 한 행. 판정에는 쓰지 않는다 |
 
 ## 상태
 

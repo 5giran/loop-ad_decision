@@ -40,18 +40,33 @@ def create_decision_connection_pool(settings: Settings) -> Any:
     """
 
     size = settings.decision_postgres_pool_size
-    return ConnectionPool(
+
+    def check_before_use(connection: Any) -> None:
+        """Refuse a connection the server has dropped, and look at the rest."""
+        try:
+            ConnectionPool.check_connection(connection)
+        except Exception:
+            # A restart or failover drops every session at once. Left alone,
+            # the pool finds them one per attempt and sleeps 0, 1, 2, 4 ...
+            # seconds in between, so with five dead sessions the request
+            # waits out the whole timeout while the database is back. Check
+            # the idle ones now: the next attempt gets a new connection.
+            pool.check()
+            raise
+
+    pool = ConnectionPool(
         kwargs=_postgres_connection_options(settings)
         | {"application_name": DECISION_POSTGRES_POOL_APPLICATION_NAME},
         min_size=size,
         max_size=size,
         timeout=DECISION_POSTGRES_POOL_TIMEOUT_SECONDS,
-        # Replace a connection the server has dropped (restart, failover)
-        # before handing it to a request.
-        check=ConnectionPool.check_connection,
+        # Replace a connection the server has dropped before handing it to
+        # a request.
+        check=check_before_use,
         name="decision",
         open=False,
     )
+    return pool
 
 
 def create_generation_coordinator_connection(settings: Settings) -> Any:

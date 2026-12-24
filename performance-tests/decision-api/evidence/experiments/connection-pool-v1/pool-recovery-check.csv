@@ -1,0 +1,11 @@
+variant,commit,trial,dropped_sessions,first_status,first_seconds,next_status,next_seconds
+before,a85a39cbd32b,1,5,503,10.014,200,0.022
+before,a85a39cbd32b,2,5,503,10.016,200,0.021
+before,a85a39cbd32b,3,5,503,10.015,200,0.016
+before,a85a39cbd32b,4,5,503,10.016,200,0.016
+before,a85a39cbd32b,5,5,503,10.015,200,0.016
+after,0f0ec32126fb,1,5,200,0.026,200,0.02
+after,0f0ec32126fb,2,5,200,0.026,200,0.02
+after,0f0ec32126fb,3,5,200,0.037,200,0.022
+after,0f0ec32126fb,4,5,200,0.027,200,0.02
+after,0f0ec32126fb,5,5,200,0.026,200,0.02

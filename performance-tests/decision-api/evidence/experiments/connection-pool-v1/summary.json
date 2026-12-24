@@ -3348,6 +3348,31 @@
       }
     }
   },
+  "recoveryCheck": {
+    "path": "pool-recovery-check.csv",
+    "harnessCommit": "0f0ec32126fb0c7909dc7129f9378926b5fc60d3",
+    "poolSize": 5,
+    "variants": {
+      "before": {
+        "commit": "a85a39cbd32b",
+        "trials": 5,
+        "firstAnswered200": 0,
+        "firstSecondsMedian": 10.015,
+        "firstSecondsMin": 10.014,
+        "firstSecondsMax": 10.016,
+        "nextAnswered200": 5
+      },
+      "after": {
+        "commit": "0f0ec32126fb",
+        "trials": 5,
+        "firstAnswered200": 5,
+        "firstSecondsMedian": 0.026,
+        "firstSecondsMin": 0.026,
+        "firstSecondsMax": 0.037,
+        "nextAnswered200": 5
+      }
+    }
+  },
   "limitations": [
     "One local machine runs the API, PostgreSQL, ClickHouse and k6 together; throughput, latency and connection counts are not production numbers.",
     "Only the API container is limited (1 vCPU, 2048 MiB); PostgreSQL uses default settings, including max_connections = 100, and has the host's CPUs to itself.",
@@ -3403,6 +3428,10 @@
     {
       "path": "duplicate-burst-check.csv",
       "sha256": "a581f42f7b0256b587e65e421c8da7706b7f62fb716b8e864ab04d4091724802"
+    },
+    {
+      "path": "pool-recovery-check.csv",
+      "sha256": "918c5fbe5f5577bb3cf99715ae56e8986f86d8538f49e475c852f637cb7c55a6"
     }
   ],
   "sourceEvidence": [
@@ -9120,6 +9149,21 @@
       "path": "artifacts/decision-api/connection-pool-v1-burst-check/pool-5-c200-05/seed.log",
       "bytes": 977,
       "sha256": "cbd588c6089a7e82ae772bcf705f03a7e1e637b419a3aad27cda399e297d3ca8"
+    },
+    {
+      "path": "artifacts/decision-api/pool-recovery-check/environment.json",
+      "bytes": 464,
+      "sha256": "fc80ed4dc9dc1a5dfd5eb929213ae8c0100d7df75124b1ba299bf335a693d596"
+    },
+    {
+      "path": "artifacts/decision-api/pool-recovery-check/trials.csv",
+      "bytes": 526,
+      "sha256": "918c5fbe5f5577bb3cf99715ae56e8986f86d8538f49e475c852f637cb7c55a6"
+    },
+    {
+      "path": "artifacts/decision-api/pool-recovery-check/result.json",
+      "bytes": 594,
+      "sha256": "f898431ab803f910a88623664f273fc805621914b02b786c1e9d22271a042494"
     }
   ]
 }
