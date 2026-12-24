@@ -76,6 +76,12 @@ REQUESTS = tuple(REQUEST_PATHS)
 K6_NAMES = {"batch_run_create": "run_create", "batch_build": "build"}
 # The API container's memory limit in the perf stack (compose.perf.yml).
 MEMORY_LIMIT_BYTES = 2048 * 1024 * 1024
+# The API process samples its own memory every half second and stamps each
+# sample with the wall clock. A longer break between two samples means the
+# machine stopped, as a laptop does when it goes to sleep, and the batch was
+# not measured undisturbed. This rule was added during the measurement, after
+# one run was interrupted that way; the report says so.
+SAMPLE_GAP_LIMIT_SECONDS = 30.0
 
 ROWS_SUFFIX = " (rows)"
 # Time of a request that no stage accounts for: routing, parsing, resolving
@@ -455,6 +461,34 @@ def transaction_answer(cells: dict[int, list[dict]]) -> list[dict]:
 # --- run directories ----------------------------------------------------------
 
 
+def sample_breaks(directory: Path) -> dict | None:
+    """The breaks in the memory samples of one run. None when it has no samples to judge by."""
+    path = directory / "memory.jsonl"
+    if not path.is_file():
+        return None
+    times = [json.loads(line)["at"] for line in path.read_text().splitlines() if line.strip()]
+    gaps = [later - earlier for earlier, later in zip(times, times[1:])]
+    if not gaps:
+        return None
+    long = [gap for gap in gaps if gap > SAMPLE_GAP_LIMIT_SECONDS]
+    return {
+        "samples": len(times),
+        "longestGapSeconds": max(gaps),
+        "breaks": len(long),
+        "stoppedSeconds": float(sum(long)),
+    }
+
+
+def break_reason(sampling: dict | None) -> str | None:
+    """Why a run cannot be used if the machine stopped while it ran."""
+    if sampling is None or not sampling["breaks"]:
+        return None
+    return (
+        f"the machine stopped for {sampling['stoppedSeconds']:.0f} s during the run "
+        f"({sampling['breaks']} break(s) of more than {SAMPLE_GAP_LIMIT_SECONDS:.0f} s between memory samples)"
+    )
+
+
 def load_run(run_file: Path) -> dict:
     """One run directory: its record, how it ended, and its metrics or why it is invalid."""
     directory = run_file.parent
@@ -462,6 +496,10 @@ def load_run(run_file: Path) -> dict:
     metrics = analyze_run(record, read_profiles(directory / "requests.jsonl"))
     k6 = k6_response_seconds(directory / "points.json") or {}
     reasons = invalid_reasons(record, metrics, k6)
+    sampling = sample_breaks(directory)
+    stopped = break_reason(sampling)
+    if stopped:
+        reasons.append(stopped)
     ended = outcome(record)
     return {
         "name": directory.name,
@@ -471,6 +509,7 @@ def load_run(run_file: Path) -> dict:
         "metrics": metrics if ended == "completed" and not reasons else None,
         # The response times k6 saw. With or without timers, so the two can be compared.
         "k6": k6,
+        "sampling": sampling,
         "reasons": reasons,
     }
 
@@ -499,7 +538,7 @@ def _cell(value: object, digits: int | None = None) -> object:
 
 RUN_COLUMNS = [
     "run", "variant", "commit", "users", "targeted_users", "repetition", "outcome", "seed_seconds",
-    "timers", "k6_run_create_seconds", "k6_build_seconds",
+    "timers", "k6_run_create_seconds", "k6_build_seconds", "longest_sample_gap_seconds",
     "batch_seconds",
     "run_create_seconds", "run_create_response_seconds", "run_create_transaction_seconds",
     "run_create_commit_seconds", "run_create_commit_after_response",
@@ -524,6 +563,7 @@ def write_runs_csv(path: Path, runs: list[dict]) -> None:
                 _cell(record.get("seedSeconds")),
                 record.get("timers", True),
                 *(_cell(run["k6"].get(name), 3) for name in REQUESTS),
+                _cell((run.get("sampling") or {}).get("longestGapSeconds"), 1),
             ]
             if metrics is None:
                 writer.writerow(row + [""] * (len(RUN_COLUMNS) - len(row)))
@@ -872,6 +912,9 @@ def load_candidate(name: str, stage: str, directory: Path) -> list[dict]:
         label = run_file.parent.name
         if record.get("k6ExitCode") != 0 or not (record.get("finish") or {}).get("complete"):
             raise ValueError(f"{label}: the batch did not finish, so its times say nothing about the candidate")
+        stopped = break_reason(sample_breaks(run_file.parent))
+        if stopped:
+            raise ValueError(f"{label}: {stopped}, so its times say nothing about the candidate")
         found = []
         for profile in read_profiles(run_file.parent / "requests.jsonl"):
             request = request_name(profile)
@@ -1127,8 +1170,17 @@ def write_evidence(
         "environment": environment,
         "variants": variants,
         "timerOverhead": timer_overhead(timed, plain) if plain else None,
+        # What a discarded run measured stays readable, so that leaving it out can be judged.
         "invalidRuns": [
-            {"run": run["name"], "variant": run["record"].get("variant"), "reasons": run["reasons"]}
+            {
+                "run": run["name"],
+                "variant": run["record"].get("variant"),
+                "users": run["record"].get("users"),
+                "repetition": run["record"].get("repetition"),
+                "batchSeconds": run["record"].get("batchSeconds"),
+                "longestSampleGapSeconds": (run.get("sampling") or {}).get("longestGapSeconds"),
+                "reasons": run["reasons"],
+            }
             for run in invalid
         ],
         "limitations": LIMITATIONS,

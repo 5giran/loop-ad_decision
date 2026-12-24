@@ -529,6 +529,9 @@ BATCH_PROFILE_CANDIDATE_RULE = {
     "limitRatio": 0.5,
     "pickUsers": 500_000,
 }
+# A run whose memory samples, taken every half second, have a longer break than
+# this was interrupted by the machine stopping and cannot count.
+BATCH_PROFILE_SAMPLE_GAP_LIMIT_SECONDS = 30.0
 BATCH_PROFILE_SIZES = (100_000, 500_000, 1_000_000)
 BATCH_PROFILE_REQUESTS = ("run_create", "build")
 BATCH_PROFILE_PYTHON_KINDS = ("service", "python", "framework")
@@ -809,6 +812,11 @@ def _check_assignment_batch_profile(summary: dict, directory: Path) -> None:
     for row in rows:
         name = row["run"]
         _require(row["outcome"] in ("completed", "out_of_memory"), f"{name}.outcome {row['outcome']} is not a result")
+        gap = row.get("longest_sample_gap_seconds")
+        _require(
+            not gap or float(gap) <= BATCH_PROFILE_SAMPLE_GAP_LIMIT_SECONDS,
+            f"{name} counts although the machine stopped during it: {gap} s between two memory samples",
+        )
         timed = row["timers"] == "True"
         measured = row["outcome"] == "completed" and timed
         cells.setdefault(row["variant"], {}).setdefault(int(row["users"]), []).append(row)

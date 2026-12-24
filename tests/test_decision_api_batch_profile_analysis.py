@@ -553,6 +553,79 @@ def test_discarded_runs_are_kept_apart_from_the_runs_that_count(tmp_path: Path):
     ]
 
 
+def write_memory_samples(directory: Path, *, seconds: float = 100.0, pauses: tuple[tuple[float, float], ...] = ()) -> None:
+    """Memory samples every half second, as the API process writes them.
+
+    pauses are (after this many seconds, the machine stopped for this long).
+    """
+    at, lines, pending = 1_798_000_000.0, [], sorted(pauses)
+    elapsed = 0.0
+    while elapsed <= seconds:
+        lines.append(json.dumps({"at": at, "residentBytes": 90_000_000}))
+        at += 0.5
+        elapsed += 0.5
+        if pending and elapsed >= pending[0][0]:
+            at += pending.pop(0)[1]
+    (directory / "memory.jsonl").write_text("\n".join(lines) + "\n")
+
+
+def test_memory_samples_taken_without_a_break_show_no_stop(tmp_path: Path):
+    write_memory_samples(tmp_path)
+
+    sampling = analysis.sample_breaks(tmp_path)
+
+    assert sampling["longestGapSeconds"] == pytest.approx(0.5)
+    assert (sampling["breaks"], sampling["stoppedSeconds"]) == (0, 0.0)
+
+
+def test_long_breaks_between_memory_samples_are_counted_as_stops(tmp_path: Path):
+    write_memory_samples(tmp_path, pauses=((10.0, 800.0), (40.0, 59.0), (60.0, 20.0)))
+
+    sampling = analysis.sample_breaks(tmp_path)
+
+    assert sampling["longestGapSeconds"] == pytest.approx(800.5)
+    assert sampling["breaks"] == 2
+    assert sampling["stoppedSeconds"] == pytest.approx(860.0)
+
+
+def test_a_run_directory_without_memory_samples_says_nothing_about_stops(tmp_path: Path):
+    assert analysis.sample_breaks(tmp_path) is None
+
+
+def test_a_run_during_which_the_machine_stopped_is_invalid(tmp_path: Path):
+    directory = write_run(tmp_path, "before-u0100000-01", run_record(), [run_create_profile(), build_profile()])
+    write_memory_samples(directory, pauses=((10.0, 800.0), (40.0, 59.0)))
+
+    run = analysis.load_run(directory / "run.json")
+
+    assert run["reasons"] == [
+        "the machine stopped for 860 s during the run (2 break(s) of more than 30 s between memory samples)"
+    ]
+    assert run["metrics"] is None
+
+
+def test_a_run_sampled_without_a_break_counts(tmp_path: Path):
+    directory = write_run(tmp_path, "before-u0100000-01", run_record(), [run_create_profile(), build_profile()])
+    write_memory_samples(directory)
+
+    run = analysis.load_run(directory / "run.json")
+
+    assert run["reasons"] == []
+    assert run["metrics"] is not None
+
+
+def test_a_run_during_which_the_machine_stopped_has_to_be_set_aside_before_the_analysis(tmp_path: Path):
+    directory = write_run(tmp_path, "before-u1000000-01", run_record(users=1_000_000,
+                          database=run_record()["database"] | {"adExperimentUnits": 666_667, "userSegmentAssignments": 666_667}),
+                          [run_create_profile(), build_profile()])
+    write_memory_samples(directory, pauses=((10.0, 5950.9),))
+
+    with pytest.raises(SystemExit) as stopped:
+        analysis.load_runs(tmp_path)
+
+    assert "before-u1000000-01: the machine stopped for 5951 s during the run" in str(stopped.value)
+
+
 def test_a_directory_without_runs_is_refused(tmp_path: Path):
     with pytest.raises(SystemExit, match="no runs found"):
         analysis.load_runs(tmp_path)
@@ -572,6 +645,19 @@ def _csv(path: Path) -> list[dict[str, str]]:
 
     with path.open(newline="") as handle:
         return list(csv.DictReader(handle))
+
+
+def test_the_runs_table_shows_the_longest_break_between_memory_samples_of_each_run(tmp_path: Path):
+    sampled = write_run(tmp_path, "before-u0100000-01", run_record(variant="before"), [run_create_profile(), build_profile()])
+    write_memory_samples(sampled)
+    write_run(tmp_path, "before-u0100000-02", run_record(variant="before", repetition=2),
+              [run_create_profile(), build_profile()])
+
+    analysis.write_runs_csv(tmp_path / "runs.csv", analysis.load_runs(tmp_path)[0])
+
+    first, second = _csv(tmp_path / "runs.csv")
+    assert first["longest_sample_gap_seconds"] == "0.5"
+    assert second["longest_sample_gap_seconds"] == ""
 
 
 def test_the_runs_table_has_one_row_per_run_and_leaves_unmeasured_values_empty(tmp_path: Path):
@@ -1137,6 +1223,29 @@ def test_discarded_runs_are_listed_with_their_reasons(tmp_path: Path):
     assert "k6 ended with exit code 1" in listed["reasons"]
 
 
+def test_a_run_set_aside_because_the_machine_stopped_is_listed_with_what_it_measured(tmp_path: Path):
+    source = tmp_path / "raw"
+    _measured(source)
+    stopped = write_run(
+        source / "invalid", "before-u0100000-01",
+        run_record(variant="before", batchSeconds=143.5), [run_create_profile(), build_profile()],
+    )
+    write_memory_samples(stopped, pauses=((10.0, 799.8),))
+    runs, discarded = analysis.load_runs(source)
+
+    summary = analysis.write_evidence(
+        tmp_path / "evidence", runs, invalid=discarded, environment=None, recorded_at="2026-12-24",
+        harness_commit=None, code=[], sources=[],
+    )
+
+    (listed,) = summary["invalidRuns"]
+    assert (listed["users"], listed["repetition"], listed["batchSeconds"]) == (100_000, 1, 143.5)
+    assert listed["longestSampleGapSeconds"] == pytest.approx(800.3)
+    assert listed["reasons"] == [
+        "the machine stopped for 800 s during the run (1 break(s) of more than 30 s between memory samples)"
+    ]
+
+
 # --- choosing between ways to rewrite a statement --------------------------------
 
 CANDIDATE = "SELECT promotion_run_target_bindings #c0ffee"
@@ -1235,6 +1344,14 @@ def test_a_candidate_diagnosis_whose_batch_failed_is_refused(tmp_path: Path):
     directory = write_candidate(tmp_path / "except", k6_exit=99)
 
     with pytest.raises(ValueError, match="plans-analyzed-u0100000: the batch did not finish"):
+        analysis.load_candidate("except", CANDIDATE, directory)
+
+
+def test_a_candidate_diagnosis_during_which_the_machine_stopped_is_refused(tmp_path: Path):
+    directory = write_candidate(tmp_path / "except")
+    write_memory_samples(directory / "plans-none-u0500000", pauses=((10.0, 119.8),))
+
+    with pytest.raises(ValueError, match="plans-none-u0500000: the machine stopped for 120 s during the run"):
         analysis.load_candidate("except", CANDIDATE, directory)
 
 

@@ -190,6 +190,24 @@ def test_a_batch_time_that_is_not_the_sum_of_its_requests_is_rejected(tree: Path
     _rejected(tree, "batch_seconds")
 
 
+def test_a_run_that_counts_although_the_machine_stopped_during_it_is_rejected(tree: Path):
+    def change(rows: list[dict]) -> None:
+        rows[0]["longest_sample_gap_seconds"] = "800.5"
+
+    _edit_rows(tree, "runs.csv", change)
+
+    _rejected(tree, "the machine stopped during")
+
+
+def test_a_run_whose_longest_break_between_samples_is_short_counts(tree: Path):
+    def change(rows: list[dict]) -> None:
+        rows[0]["longest_sample_gap_seconds"] = "0.6"
+
+    _edit_rows(tree, "runs.csv", change)
+
+    validate_evidence.validate(evidence_root=tree)
+
+
 def test_memory_growth_that_is_not_peak_minus_baseline_is_rejected(tree: Path):
     def change(rows: list[dict]) -> None:
         rows[0]["memory_growth_bytes"] = "1"
