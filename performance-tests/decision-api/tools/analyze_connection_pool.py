@@ -18,6 +18,10 @@ the experiment's evidence directory:
                        (the same run-create request sent many times at once),
                        repeated after this experiment; one row per burst, not
                        used for the decision
+  pool-recovery-check.csv
+                       only with --recovery-check: what check_pool_recovery.py
+                       recorded, one row per trial in which every pool session
+                       was dropped; not used for the decision
 
 It also updates evidence/experiment-index.json.
 
@@ -95,6 +99,7 @@ CELL_FILES = ("points-{name}.json.gz", "k6-{name}.log", "api-{name}.log", "conne
 SUPERSEDED_NAME = "superseded-runs.csv"
 DIAGNOSIS_NAME = "background-connections-diagnosis.txt"
 BURST_CHECK_NAME = "duplicate-burst-check.csv"
+RECOVERY_CHECK_NAME = "pool-recovery-check.csv"
 
 _LOG_PREFIX = re.compile(r"^[\w.-]+\s+\| ?")
 _POOL_SAMPLE_LINE = re.compile(r"^\d+(\.\d+)?(,\d+){4}$")
@@ -514,6 +519,26 @@ def summarize_burst_check(table: Path) -> dict[str, dict]:
     return variants
 
 
+def summarize_recovery_check(table: Path) -> dict[str, dict]:
+    """Per variant, how the first request fared after every pool session was dropped."""
+    with table.open(newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    variants: dict[str, dict] = {}
+    for name in dict.fromkeys(row["variant"] for row in rows):
+        trials = [row for row in rows if row["variant"] == name]
+        seconds = [float(row["first_seconds"]) for row in trials]
+        variants[name] = {
+            "commit": trials[0]["commit"],
+            "trials": len(trials),
+            "firstAnswered200": sum(row["first_status"] == "200" for row in trials),
+            "firstSecondsMedian": round(statistics.median(seconds), 3),
+            "firstSecondsMin": min(seconds),
+            "firstSecondsMax": max(seconds),
+            "nextAnswered200": sum(row["next_status"] == "200" for row in trials),
+        }
+    return variants
+
+
 def write_evidence(
     output: Path,
     runs: list[dict],
@@ -527,6 +552,7 @@ def write_evidence(
     superseded: dict | None = None,
     diagnosis: Path | None = None,
     burst_check: dict | None = None,
+    recovery_check: dict | None = None,
 ) -> dict:
     """Write runs.csv and summary.json for one set of runs; return the summary.
 
@@ -536,7 +562,9 @@ def write_evidence(
     wrote, and `reason`. diagnosis is a captured background-connection
     diagnosis. burst_check describes bursts of experiment 2 repeated after
     this experiment: `table`, written by that experiment's analysis, and the
-    `harnessCommit` they were measured at.
+    `harnessCommit` they were measured at. recovery_check describes trials of
+    check_pool_recovery.py: its `table` (trials.csv), the `harnessCommit` and
+    the `poolSize` every trial had to drop.
     """
     ordered = _in_report_order(runs)
     output.mkdir(parents=True, exist_ok=True)
@@ -571,6 +599,16 @@ def write_evidence(
             "path": BURST_CHECK_NAME,
             "harnessCommit": burst_check["harnessCommit"],
             "variants": summarize_burst_check(output / BURST_CHECK_NAME),
+        }
+    recovery_record = None
+    if recovery_check is not None:
+        shutil.copyfile(recovery_check["table"], output / RECOVERY_CHECK_NAME)
+        derived.append(output / RECOVERY_CHECK_NAME)
+        recovery_record = {
+            "path": RECOVERY_CHECK_NAME,
+            "harnessCommit": recovery_check["harnessCommit"],
+            "poolSize": recovery_check["poolSize"],
+            "variants": summarize_recovery_check(output / RECOVERY_CHECK_NAME),
         }
 
     grouped: dict[str, dict] = {}
@@ -633,6 +671,7 @@ def write_evidence(
         ],
         **({"supersededMeasurement": superseded_record} if superseded_record else {}),
         **({"burstCheck": burst_record} if burst_record else {}),
+        **({"recoveryCheck": recovery_record} if recovery_record else {}),
         "limitations": LIMITATIONS,
         "harnessCommit": harness_commit,
         "measurementCode": code,
@@ -663,6 +702,8 @@ def main() -> int:
                         help="background-connections.txt written by diagnose_background_connections.py")
     parser.add_argument("--burst-check", type=Path,
                         help="raw run directories of run_duplicate_run_create.py, repeated after this experiment")
+    parser.add_argument("--recovery-check", type=Path,
+                        help="output directory of check_pool_recovery.py, run after this experiment")
     args = parser.parse_args()
     if bool(args.superseded) != bool(args.superseded_reason):
         parser.error("--superseded and --superseded-reason go together")
@@ -693,6 +734,17 @@ def main() -> int:
         duplicate_runs.write_runs_csv(table, bursts)
         burst_check = {"table": table, "harnessCommit": json.loads(burst_environment.read_text())["harnessCommit"]}
 
+    recovery_check = None
+    if args.recovery_check:
+        recovery = args.recovery_check.resolve()
+        for name in ("environment.json", "trials.csv", "result.json"):
+            sources.append(evidence.file_record(recovery / name, root=evidence.ROOT))
+        recovery_check = {
+            "table": recovery / "trials.csv",
+            "harnessCommit": json.loads((recovery / "environment.json").read_text())["harnessCommit"],
+            "poolSize": json.loads((recovery / "result.json").read_text())["poolSize"],
+        }
+
     summary = write_evidence(
         args.evidence_root / "experiments" / EXPERIMENT_ID,
         runs,
@@ -707,6 +759,7 @@ def main() -> int:
         ),
         diagnosis=diagnosis,
         burst_check=burst_check,
+        recovery_check=recovery_check,
     )
     evidence.update_index(args.evidence_root, summary, generated_at=args.recorded_at)
 

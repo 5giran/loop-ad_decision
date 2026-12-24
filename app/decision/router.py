@@ -565,8 +565,10 @@ async def create_promotion_run(
 async def build_segment_assignments(
     promotion_run_id: str,
     request: Request,
+    # Commit before the success response, as for run creation above.
     segment_assignment_service: SegmentAssignmentService = Depends(
-        get_segment_assignment_service
+        get_segment_assignment_service,
+        scope="function",
     ),
 ) -> SegmentAssignmentBuildResponse:
     build_request = await _parse_segment_assignment_build_request(request)
@@ -616,8 +618,10 @@ async def build_segment_assignments(
 async def evaluate_promotion_run(
     promotion_run_id: str,
     request: Request,
+    # Commit before the success response, as for run creation above.
     promotion_run_evaluation_service: PromotionRunEvaluationService = Depends(
-        get_promotion_run_evaluation_service
+        get_promotion_run_evaluation_service,
+        scope="function",
     ),
 ) -> PromotionRunEvaluateResponse:
     evaluate_request = await _parse_promotion_run_evaluate_request(request)
@@ -726,8 +730,10 @@ async def create_next_loop(
 async def evaluate_ad_experiment(
     ad_experiment_id: str,
     request: Request,
+    # Commit before the success response, as for run creation above.
     ad_experiment_evaluation_service: AdExperimentEvaluationService = Depends(
-        get_ad_experiment_evaluation_service
+        get_ad_experiment_evaluation_service,
+        scope="function",
     ),
 ) -> AdExperimentEvaluateResponse:
     evaluate_request = await _parse_ad_experiment_evaluate_request(request)

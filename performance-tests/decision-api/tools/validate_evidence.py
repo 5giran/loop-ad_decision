@@ -509,6 +509,35 @@ def _check_connection_pool(summary: dict, directory: Path) -> None:
             variant["concurrency"] = sorted(variant["concurrency"])
         _same("burstCheck.variants", check["variants"], counted)
 
+    # Trials of the pool's recovery after a full disconnect, also kept for the
+    # record: every trial must have dropped the whole pool, and the counts and
+    # times quoted per variant must be the table's.
+    check = summary.get("recoveryCheck")
+    if check is not None:
+        listed = {item["path"] for item in summary["derivedEvidence"]}
+        _require(check["path"] in listed, "the recovery check table has no recorded hash")
+        trials: dict[str, list[dict[str, str]]] = {}
+        for row in _read_csv(directory / check["path"]):
+            _require(
+                int(row["dropped_sessions"]) == check["poolSize"],
+                f"{row['variant']} trial {row['trial']} dropped {row['dropped_sessions']} "
+                f"of {check['poolSize']} pool sessions",
+            )
+            trials.setdefault(row["variant"], []).append(row)
+        recounted = {}
+        for name, rows in trials.items():
+            seconds = [float(row["first_seconds"]) for row in rows]
+            recounted[name] = {
+                "commit": rows[0]["commit"],
+                "trials": len(rows),
+                "firstAnswered200": sum(row["first_status"] == "200" for row in rows),
+                "firstSecondsMedian": round(statistics.median(seconds), 3),
+                "firstSecondsMin": min(seconds),
+                "firstSecondsMax": max(seconds),
+                "nextAnswered200": sum(row["next_status"] == "200" for row in rows),
+            }
+        _same("recoveryCheck.variants", check["variants"], recounted)
+
 
 # --- assignment-batch-profile-v1 ------------------------------------------------
 

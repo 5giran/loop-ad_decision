@@ -270,7 +270,7 @@ Decision 코드는 바꾸지 않았는데 외부 Contract main이나 Python depe
 
 ### 따라 읽기
 
-[기존 RCG-02](../../tests/run_contract_gate/test_run_db.py)의 순차 요청과 [insert_if_absent](../../app/decision/repositories.py)의 실제 `ON CONFLICT DO NOTHING`을 비교한다. [concurrency.py](../../tests/run_contract_gate/concurrency.py)는 다음 순서를 실제 DB에서 구현한다. RCG-10/11의 실행 근거는 E-17이다.
+[기존 RCG-02](../../tests/run_contract_gate/test_run_db.py)의 순차 요청과 [insert_if_absent](../../app/decision/repositories/run.py)의 실제 `ON CONFLICT DO NOTHING`을 비교한다. [concurrency.py](../../tests/run_contract_gate/concurrency.py)는 다음 순서를 실제 DB에서 구현한다. RCG-10/11의 실행 근거는 E-17이다.
 
 ```mermaid
 flowchart TD

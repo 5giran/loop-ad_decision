@@ -765,3 +765,86 @@ def test_a_burst_marked_passed_despite_failed_responses_is_rejected(tmp_path: Pa
 
 def test_without_a_burst_check_nothing_is_said_about_one(tree: Path):
     assert "burstCheck" not in _summary(tree)
+
+
+# --- the first request after every pool session was dropped -------------------
+
+RECOVERY_COLUMNS = "variant,commit,trial,dropped_sessions,first_status,first_seconds,next_status,next_seconds"
+RECOVERY_TRIALS = (
+    f"before,{'a' * 12},1,5,503,10.012,200,0.031",
+    f"before,{'a' * 12},2,5,503,10.02,200,0.027",
+    f"after,{'b' * 12},1,5,200,0.061,200,0.025",
+    f"after,{'b' * 12},2,5,200,0.049,200,0.026",
+)
+
+
+def _recovery_table(tmp_path: Path, trials: tuple[str, ...] = RECOVERY_TRIALS) -> Path:
+    path = tmp_path / "trials.csv"
+    path.write_text("\n".join([RECOVERY_COLUMNS, *trials]) + "\n")
+    return path
+
+
+def _write_tree_with_recovery_check(tmp_path: Path, trials: tuple[str, ...] = RECOVERY_TRIALS) -> Path:
+    root = tmp_path / "evidence"
+    experiment = root / "experiments" / EXPERIMENT
+    summary = pool.write_evidence(
+        experiment, _runs(), invalid=[], environment=None, recorded_at="2026-12-24",
+        harness_commit=None, code=[], sources=[],
+        recovery_check={"table": _recovery_table(tmp_path, trials), "harnessCommit": "e" * 40, "poolSize": 5},
+    )
+    (experiment / "report.md").write_text("# report\n")
+    evidence.update_index(root, summary, generated_at="2026-12-24")
+    return root
+
+
+def test_a_recovery_check_is_kept_with_the_results_and_counted_per_variant(tmp_path: Path):
+    root = _write_tree_with_recovery_check(tmp_path)
+    summary = _summary(root)
+
+    kept = root / "experiments" / EXPERIMENT / "pool-recovery-check.csv"
+    assert kept.read_text() == (tmp_path / "trials.csv").read_text()
+    assert summary["recoveryCheck"] == {
+        "path": "pool-recovery-check.csv",
+        "harnessCommit": "e" * 40,
+        "poolSize": 5,
+        "variants": {
+            "before": {"commit": "a" * 12, "trials": 2, "firstAnswered200": 0, "firstSecondsMedian": 10.016,
+                       "firstSecondsMin": 10.012, "firstSecondsMax": 10.02, "nextAnswered200": 2},
+            "after": {"commit": "b" * 12, "trials": 2, "firstAnswered200": 2, "firstSecondsMedian": 0.055,
+                      "firstSecondsMin": 0.049, "firstSecondsMax": 0.061, "nextAnswered200": 2},
+        },
+    }
+    assert [item["path"] for item in summary["derivedEvidence"]] == ["runs.csv", "pool-recovery-check.csv"]
+    assert summary["status"] == "passed"  # the check does not enter the decision
+
+
+def test_evidence_with_a_recovery_check_validates(tmp_path: Path):
+    root = _write_tree_with_recovery_check(tmp_path)
+
+    assert validate_evidence.validate(evidence_root=root) == [f"validated {EXPERIMENT} (passed)"]
+
+
+def test_a_recovery_count_the_table_does_not_support_is_rejected(tmp_path: Path):
+    root = _write_tree_with_recovery_check(tmp_path)
+    _edit_summary(root, lambda summary: summary["recoveryCheck"]["variants"]["before"].update(firstAnswered200=2))
+
+    _rejected(root, "recoveryCheck.variants")
+
+
+def test_a_recovery_time_the_table_does_not_support_is_rejected(tmp_path: Path):
+    root = _write_tree_with_recovery_check(tmp_path)
+    _edit_summary(root, lambda summary: summary["recoveryCheck"]["variants"]["after"].update(firstSecondsMedian=0.01))
+
+    _rejected(root, "recoveryCheck.variants")
+
+
+def test_a_recovery_trial_that_did_not_drop_the_whole_pool_is_rejected(tmp_path: Path):
+    # Four of five sessions dropped: the request may have been served by the one that survived.
+    trials = (RECOVERY_TRIALS[0], RECOVERY_TRIALS[1], RECOVERY_TRIALS[2], f"after,{'b' * 12},2,4,200,0.049,200,0.026")
+    root = _write_tree_with_recovery_check(tmp_path, trials)
+
+    _rejected(root, "after trial 2 dropped 4 of 5 pool sessions")
+
+
+def test_without_a_recovery_check_nothing_is_said_about_one(tree: Path):
+    assert "recoveryCheck" not in _summary(tree)
