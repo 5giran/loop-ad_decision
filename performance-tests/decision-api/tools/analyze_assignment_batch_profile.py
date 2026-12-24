@@ -102,6 +102,17 @@ HALF = 0.5
 # A fix passes if the fixed stage takes at most this share of its time before.
 FIXED_STAGE_RATIO = 0.5
 
+# Choosing between ways to rewrite a statement (fix rule 2 of the report).
+# Each candidate gets a plan diagnosis at these sizes, with and without
+# planner statistics.
+CANDIDATE_SIZES = (100_000, 500_000)
+CANDIDATE_STATISTICS = ("analyzed", "none")
+# A candidate is discarded if, in any of those diagnoses and in any request,
+# its statement took more than this share of the median time before.
+CANDIDATE_LIMIT_RATIO = 0.5
+# Among the rest, the one whose longest time at this size is shortest is chosen.
+CANDIDATE_PICK_USERS = 500_000
+
 
 def read_profiles(path: Path) -> list[dict]:
     if not path.is_file():
@@ -843,6 +854,156 @@ def decide(
     }
 
 
+# --- choosing between ways to rewrite a statement ---------------------------------
+
+
+def load_candidate(name: str, stage: str, directory: Path) -> list[dict]:
+    """How long one candidate's statement took in each of its plan diagnoses, per request.
+
+    directory holds the run directories diagnose_batch_plans.py wrote for the
+    candidate; stage is the name its statement has in the request profiles.
+    """
+    run_files = sorted(directory.glob("*/run.json"))
+    if not run_files:
+        raise ValueError(f"{directory} holds no plan diagnoses")
+    rows = []
+    for run_file in run_files:
+        record = json.loads(run_file.read_text())
+        label = run_file.parent.name
+        if record.get("k6ExitCode") != 0 or not (record.get("finish") or {}).get("complete"):
+            raise ValueError(f"{label}: the batch did not finish, so its times say nothing about the candidate")
+        found = []
+        for profile in read_profiles(run_file.parent / "requests.jsonl"):
+            request = request_name(profile)
+            if request is None:
+                continue
+            for row in stage_table(profile):
+                if row["name"] == stage and row["calls"]:
+                    found.append(
+                        {
+                            "candidate": name,
+                            "commit": record["commit"],
+                            "users": record["users"],
+                            "statistics": record["statistics"],
+                            "request": request,
+                            "stage": stage,
+                            "calls": row["calls"],
+                            "seconds": row["seconds"],
+                        }
+                    )
+        if not found:
+            raise ValueError(f"{label}: no request ran {stage}")
+        rows += found
+    return rows
+
+
+def select_candidate(rows: list[dict], before: dict, target: dict | None) -> dict:
+    """Apply the pre-registered rule for choosing between rewrites of the statement to fix.
+
+    rows are the candidates' times from load_candidate. Each is compared with
+    the median time of the statement before, at the same size and in the same
+    request. A candidate needs a time for every request that ran the
+    statement before, in each of the four diagnoses.
+    """
+    if target is None:
+        raise ValueError("there is no stage to fix yet, so nothing to compare the candidates with")
+    sizes = {size["users"]: size for size in before["sizes"]}
+    judged = []
+    candidates = []
+    for name in dict.fromkeys(row["candidate"] for row in rows):
+        own = [row for row in rows if row["candidate"] == name]
+        kept = []
+        for users in CANDIDATE_SIZES:
+            requests = [request for request in REQUESTS if _stage_seconds(sizes[users], request, target["stage"]) > 0]
+            for state in CANDIDATE_STATISTICS:
+                for request in requests:
+                    match = [
+                        row for row in own
+                        if (row["users"], row["statistics"], row["request"]) == (users, state, request)
+                    ]
+                    if len(match) != 1:
+                        raise ValueError(
+                            f"{name} has no time for {request} at {users} users, statistics {state}"
+                            if not match else
+                            f"{name} has {len(match)} times for {request} at {users} users, statistics {state}"
+                        )
+                    was = _stage_seconds(sizes[users], request, target["stage"])
+                    limit = was * CANDIDATE_LIMIT_RATIO
+                    kept.append(
+                        match[0] | {
+                            "beforeMedianSeconds": was,
+                            "limitSeconds": limit,
+                            "withinLimit": match[0]["seconds"] <= limit,
+                        }
+                    )
+        judged += kept
+        candidates.append(
+            {
+                "name": name,
+                "commit": kept[0]["commit"],
+                "stage": kept[0]["stage"],
+                "discarded": not all(row["withinLimit"] for row in kept),
+                "longestSecondsAtPickUsers": max(
+                    row["seconds"] for row in kept if row["users"] == CANDIDATE_PICK_USERS
+                ),
+            }
+        )
+    remaining = [item for item in candidates if not item["discarded"]]
+    chosen = min(remaining, key=lambda item: (item["longestSecondsAtPickUsers"], item["name"])) if remaining else None
+    return {
+        "targetStage": target["stage"],
+        "rule": {
+            "sizes": list(CANDIDATE_SIZES),
+            "statistics": list(CANDIDATE_STATISTICS),
+            "limitRatio": CANDIDATE_LIMIT_RATIO,
+            "pickUsers": CANDIDATE_PICK_USERS,
+        },
+        "rows": judged,
+        "candidates": candidates,
+        "chosen": chosen["name"] if chosen else None,
+    }
+
+
+CANDIDATE_COLUMNS = [
+    "candidate", "commit", "users", "statistics", "request", "stage", "calls", "seconds",
+    "before_median_seconds", "limit_seconds", "within_limit",
+]
+
+
+def write_candidates_csv(path: Path, rows: list[dict]) -> None:
+    """One row per candidate, diagnosis and request: the time and the limit it was held against."""
+    with path.open("w", newline="") as handle:
+        writer = csv.writer(handle, lineterminator="\n")
+        writer.writerow(CANDIDATE_COLUMNS)
+        for row in rows:
+            writer.writerow(
+                [
+                    row["candidate"], row["commit"], row["users"], row["statistics"], row["request"],
+                    row["stage"], row["calls"], _cell(row["seconds"], 6), _cell(row["beforeMedianSeconds"], 6),
+                    _cell(row["limitSeconds"], 6), row["withinLimit"],
+                ]
+            )
+
+
+def check_fix_is_the_chosen_candidate(selection: dict, variants: dict[str, dict], after_stage: str | None) -> None:
+    """A fix that was measured must be the candidate the rule chose, under that candidate's stage name."""
+    after = variants.get(AFTER)
+    if after is None:
+        return
+    chosen = next((item for item in selection["candidates"] if item["name"] == selection["chosen"]), None)
+    if chosen is None:
+        raise ValueError("a fix was measured although the rule chose no candidate")
+    if after["commit"] != chosen["commit"]:
+        raise ValueError(
+            f"the fix that was measured is commit {after['commit'][:12]}, "
+            f"the chosen candidate {chosen['name']} is commit {chosen['commit'][:12]}"
+        )
+    if after_stage != chosen["stage"]:
+        raise ValueError(
+            f"the fix is compared under the stage {after_stage!r}, the chosen candidate's statement is {chosen['stage']!r}"
+        )
+
+
 # --- what the timers cost ---------------------------------------------------------
 
 
@@ -891,11 +1052,16 @@ def write_evidence(
     diagnosis: dict | None = None,
     after_stage: str | None = None,
     plans: dict[str, Path] | None = None,
+    candidates: list[dict] | None = None,
 ) -> dict:
     """Write the tables and summary.json for one set of runs; return the summary.
 
     plans maps a name to a plans.txt written by diagnose_batch_plans.py. The
     files are copied in as they are; no answer or status depends on them.
+
+    candidates are the rows load_candidate read for each way the statement to
+    fix could be rewritten. The rule for choosing between them is applied and
+    recorded; a measured fix has to be the chosen one.
     """
     ordered = _in_report_order(runs)
     output.mkdir(parents=True, exist_ok=True)
@@ -922,6 +1088,14 @@ def write_evidence(
     decision = decide(
         variants, schema_function_share=found["share"] if found else None, after_stage=after_stage
     )
+    selection = None
+    if candidates:
+        selection = select_candidate(candidates, variants.get(BEFORE), target)
+        check_fix_is_the_chosen_candidate(selection, variants, decision.get("afterStage"))
+        candidates_csv = output / "candidates.csv"
+        write_candidates_csv(candidates_csv, selection.pop("rows"))
+        derived.append(candidates_csv)
+        selection["path"] = candidates_csv.name
 
     timed = [run for run in ordered if run["record"]["variant"] == BEFORE]
     plain = [run for run in ordered if not run["record"].get("timers", True)]
@@ -963,6 +1137,8 @@ def write_evidence(
         "derivedEvidence": [evidence.derived_record(path, directory=output) for path in derived],
         "sourceEvidence": sources,
     }
+    if selection is not None:
+        summary["candidateSelection"] = selection
     evidence.write_json(output / "summary.json", summary)
     return summary
 
@@ -980,6 +1156,25 @@ def parse_plans_argument(value: str) -> tuple[str, Path]:
     return name, Path(path)
 
 
+def candidate_argument(values: list[str]) -> tuple[str, str, Path]:
+    """NAME STAGE DIR for --candidate; the name is written into the evidence."""
+    name, stage, directory = values
+    if not _PLANS_NAME.match(name) or not stage.strip():
+        raise ValueError(
+            "--candidate takes NAME STAGE DIR: a name of lowercase letters, digits and hyphens, the stage name of "
+            f"the candidate's statement, and the directory of its plan diagnoses; got {values!r}"
+        )
+    return name, stage, Path(directory)
+
+
+def candidate_source_files(directory: Path) -> list[Path]:
+    """The files a candidate's times are read from, for each of its plan diagnoses."""
+    return sorted(
+        path for run_file in directory.glob("*/run.json")
+        for path in (run_file, run_file.parent / "requests.jsonl")
+    )
+
+
 def source_files(run: dict) -> list[Path]:
     return sorted(path for path in run["directory"].iterdir() if path.is_file())
 
@@ -991,6 +1186,9 @@ def main() -> int:
     parser.add_argument("--after-stage", help="name of the stage that replaced the fixed one, if its name changed")
     parser.add_argument("--plans", type=parse_plans_argument, action="append", default=[],
                         help="NAME=FILE: a plans.txt written by diagnose_batch_plans.py; repeat for more")
+    parser.add_argument("--candidate", nargs=3, action="append", default=[], metavar=("NAME", "STAGE", "DIR"),
+                        help="a way to rewrite the statement to fix: its name, the stage name of its statement "
+                             "and the directory holding its plan diagnoses; repeat for each candidate")
     parser.add_argument("--evidence-root", type=Path, default=evidence.EVIDENCE_ROOT)
     parser.add_argument("--recorded-at", default=date.today().isoformat())
     args = parser.parse_args()
@@ -1010,6 +1208,14 @@ def main() -> int:
     plans = dict(args.plans)
     sources += [evidence.file_record(path.resolve(), root=evidence.ROOT) for path in plans.values()]
 
+    candidates: list[dict] = []
+    for values in args.candidate:
+        name, stage, directory = candidate_argument(values)
+        candidates += load_candidate(name, stage, directory.resolve())
+        sources += [
+            evidence.file_record(path, root=evidence.ROOT) for path in candidate_source_files(directory.resolve())
+        ]
+
     summary = write_evidence(
         args.evidence_root / "experiments" / EXPERIMENT_ID,
         runs,
@@ -1022,11 +1228,14 @@ def main() -> int:
         diagnosis=diagnosis,
         after_stage=args.after_stage,
         plans=plans,
+        candidates=candidates,
     )
     evidence.update_index(args.evidence_root, summary, generated_at=args.recorded_at)
 
     print(f"status: {summary['status']}, discarded runs: {len(discarded)}")
     print(json.dumps(summary["decision"], indent=2))
+    if "candidateSelection" in summary:
+        print(json.dumps(summary["candidateSelection"], indent=2))
     for name, variant in summary["variants"].items():
         for size in variant["sizes"]:
             batch = size["batchSeconds"]["median"] if size["batchSeconds"] else "-"

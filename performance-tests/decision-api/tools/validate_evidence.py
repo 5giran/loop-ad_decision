@@ -521,6 +521,14 @@ BATCH_PROFILE_CRITERIA = {
     "beforeVariant": "before",
     "afterVariant": "after",
 }
+# The rule for choosing between ways to rewrite the statement to fix, also
+# fixed in the report before any measured run.
+BATCH_PROFILE_CANDIDATE_RULE = {
+    "sizes": [100_000, 500_000],
+    "statistics": ["analyzed", "none"],
+    "limitRatio": 0.5,
+    "pickUsers": 500_000,
+}
 BATCH_PROFILE_SIZES = (100_000, 500_000, 1_000_000)
 BATCH_PROFILE_REQUESTS = ("run_create", "build")
 BATCH_PROFILE_PYTHON_KINDS = ("service", "python", "framework")
@@ -703,6 +711,87 @@ def _same_decision(recorded: dict, recomputed: dict) -> None:
                     _same(f"{label}.{field}", was[field], now[field])
                 else:
                     _close(f"{label}.{field}", was[field], now[field])
+
+
+def _check_candidate_selection(
+    selection: dict,
+    table: list[dict[str, str]],
+    *,
+    before: dict[int, dict],
+    decision: dict,
+    fix_commits: list[str],
+    listed: set[str],
+) -> None:
+    """Choose between the candidates again from candidates.csv and the times of the runs before.
+
+    before maps a size to what the runs of the code as it is gave there;
+    fix_commits are the commits of the runs of the fix, if it was measured.
+    """
+    rule = BATCH_PROFILE_CANDIDATE_RULE
+    _require(
+        selection["rule"] == rule,
+        f"candidateSelection.rule differs from the pre-registered values: {selection['rule']}",
+    )
+    _require(selection["path"] in listed, f"{selection['path']} has no recorded hash")
+    target = decision.get("fixTarget")
+    _require(target is not None, "candidates were chosen between although there is no stage to fix")
+    _same("candidateSelection.targetStage", selection["targetStage"], target["stage"])
+    recorded = {item["name"]: item for item in selection["candidates"]}
+    names = list(dict.fromkeys(row["candidate"] for row in table))
+    _same("candidateSelection candidates", list(recorded), names)
+
+    found: dict[str, dict] = {}
+    for name in names:
+        own = [row for row in table if row["candidate"] == name]
+        judged: list[tuple[dict[str, str], bool]] = []
+        for users in rule["sizes"]:
+            _require(users in before, f"the runs before have no times at {users} users to hold {name} against")
+            medians = before[users]["stageSeconds"]
+            for state in rule["statistics"]:
+                for request in BATCH_PROFILE_REQUESTS:
+                    was = medians.get((request, target["stage"]), 0.0)
+                    if was <= 0:
+                        continue  # this request did not run the statement before
+                    match = [
+                        row for row in own
+                        if (int(row["users"]), row["statistics"], row["request"]) == (users, state, request)
+                    ]
+                    _require(
+                        len(match) == 1,
+                        f"{name} has {len(match)} times for {request} at {users} users, statistics {state}",
+                    )
+                    row = match[0]
+                    label = f"{name} {users} {state} {request}"
+                    limit = was * rule["limitRatio"]
+                    _close(f"{label}.before_median_seconds", float(row["before_median_seconds"]), was)
+                    _close(f"{label}.limit_seconds", float(row["limit_seconds"]), limit)
+                    within = float(row["seconds"]) <= limit
+                    _same(f"{label}.within_limit", row["within_limit"], str(within))
+                    judged.append((row, within))
+        _same(f"{name}: rows in candidates.csv", len(own), len(judged))
+        for field in ("commit", "stage"):
+            values = sorted({row[field] for row, _ in judged})
+            _same(f"candidateSelection.{name}.{field}", [recorded[name][field]], values)
+        discarded = not all(within for _, within in judged)
+        _same(f"candidateSelection.{name}.discarded", recorded[name]["discarded"], discarded)
+        longest = max(float(row["seconds"]) for row, _ in judged if int(row["users"]) == rule["pickUsers"])
+        _close(f"candidateSelection.{name}.longestSecondsAtPickUsers",
+               recorded[name]["longestSecondsAtPickUsers"], longest)
+        found[name] = {"discarded": discarded, "longest": longest, "commit": judged[0][0]["commit"],
+                       "stage": judged[0][0]["stage"]}
+
+    remaining = sorted((item["longest"], name) for name, item in found.items() if not item["discarded"])
+    chosen = remaining[0][1] if remaining else None
+    _same("candidateSelection.chosen", selection["chosen"], chosen)
+    if fix_commits:
+        _require(chosen is not None, "a fix was measured although the rule chose no candidate")
+        # runs.csv keeps the first 12 characters of a commit.
+        _require(
+            [commit[:12] for commit in fix_commits] == [found[chosen]["commit"][:12]],
+            f"the measured fix is commit {fix_commits[0][:12]}, "
+            f"the chosen candidate {chosen} is commit {found[chosen]['commit'][:12]}",
+        )
+        _same("decision.afterStage against the chosen candidate", decision.get("afterStage"), found[chosen]["stage"])
 
 
 def _check_assignment_batch_profile(summary: dict, directory: Path) -> None:
@@ -888,6 +977,21 @@ def _check_assignment_batch_profile(summary: dict, directory: Path) -> None:
     decision = _batch_profile_decision(recomputed, diagnosis, summary["decision"].get("afterStage"))
     _same_decision(summary["decision"], decision)
     _same("status", summary["status"], decision["status"])
+
+    # How the statement to fix was chosen among its candidate rewrites.
+    selection = summary.get("candidateSelection")
+    candidates_path = directory / "candidates.csv"
+    if selection is None:
+        _require(not candidates_path.is_file(), "candidates.csv is not explained by the summary")
+    else:
+        _check_candidate_selection(
+            selection,
+            _read_csv(directory / selection["path"]),
+            before=recomputed.get(criteria["beforeVariant"], {}),
+            decision=decision,
+            fix_commits=sorted({row["commit"] for row in rows if row["variant"] == criteria["afterVariant"]}),
+            listed=listed,
+        )
 
 
 CHECKS: dict[str, Callable[[dict, Path], None]] = {

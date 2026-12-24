@@ -437,3 +437,141 @@ def test_a_comparison_marked_as_the_same_result_despite_different_rows_is_reject
     _edit_summary(root, change)
 
     _rejected(root, "comparison")
+
+
+# --- choosing between candidate statements -----------------------------------------
+
+
+@pytest.fixture
+def chosen(tmp_path: Path) -> Path:
+    """Two candidates were diagnosed; "except" was chosen and measured as the fix, "count" was discarded."""
+    source = tmp_path / "raw"
+    batch.measured_with_a_slow_read(source)
+    batch.measured_with_the_statement_replaced(source)
+    runs, discarded = analysis.load_runs(source)
+    root = tmp_path / "evidence"
+    experiment = root / "experiments" / EXPERIMENT
+    summary = analysis.write_evidence(
+        experiment, runs, invalid=discarded, environment={"hostMachine": "test"}, recorded_at="2026-12-24",
+        harness_commit=None, code=[], sources=[], after_stage=batch.CANDIDATE,
+        candidates=batch.two_candidates(tmp_path),
+    )
+    (experiment / "report.md").write_text("# report\n")
+    evidence.update_index(root, summary, generated_at="2026-12-24")
+    return root
+
+
+def _slow_row(row: dict) -> bool:
+    """The one time that put "count" over the limit."""
+    return (row["candidate"], row["users"], row["statistics"], row["request"]) == (
+        "count", "100000", "none", "run_create",
+    )
+
+
+def test_evidence_with_a_chosen_candidate_validates(chosen: Path):
+    assert validate_evidence.validate(evidence_root=chosen) == [f"validated {EXPERIMENT} (passed)"]
+
+
+def test_a_candidate_time_that_no_longer_matches_its_verdict_is_rejected(chosen: Path):
+    def shorten(rows: list[dict]) -> None:
+        next(row for row in rows if _slow_row(row))["seconds"] = "1.0"
+
+    _edit_rows(chosen, "candidates.csv", shorten)
+
+    _rejected(chosen, "count 100000 none run_create.within_limit")
+
+
+def test_a_candidate_cleared_in_the_table_but_discarded_in_the_summary_is_rejected(chosen: Path):
+    def clear(rows: list[dict]) -> None:
+        row = next(row for row in rows if _slow_row(row))
+        row["seconds"], row["within_limit"] = "1.0", "True"
+
+    _edit_rows(chosen, "candidates.csv", clear)
+
+    _rejected(chosen, "candidateSelection.count.discarded")
+
+
+def test_a_limit_that_is_not_half_of_the_time_before_is_rejected(chosen: Path):
+    def loosen(rows: list[dict]) -> None:
+        row = next(row for row in rows if _slow_row(row))
+        row["limit_seconds"], row["within_limit"] = "16.0", "True"
+
+    _edit_rows(chosen, "candidates.csv", loosen)
+
+    _rejected(chosen, "count 100000 none run_create.limit_seconds")
+
+
+def test_a_time_before_that_the_runs_do_not_support_is_rejected(chosen: Path):
+    def inflate(rows: list[dict]) -> None:
+        row = next(row for row in rows if _slow_row(row))
+        row["before_median_seconds"], row["limit_seconds"], row["within_limit"] = "40.0", "20.0", "True"
+
+    _edit_rows(chosen, "candidates.csv", inflate)
+
+    _rejected(chosen, "count 100000 none run_create.before_median_seconds")
+
+
+def test_a_candidate_without_one_of_its_diagnoses_in_the_table_is_rejected(chosen: Path):
+    def drop(rows: list[dict]) -> list[dict]:
+        return [row for row in rows if (row["candidate"], row["users"], row["statistics"]) != ("except", "500000", "none")]
+
+    _edit_rows(chosen, "candidates.csv", drop)
+
+    _rejected(chosen, "except has 0 times for run_create at 500000 users, statistics none")
+
+
+def test_a_choice_the_table_does_not_support_is_rejected(chosen: Path):
+    def choose_the_other(summary: dict) -> None:
+        summary["candidateSelection"]["chosen"] = "count"
+
+    _edit_summary(chosen, choose_the_other)
+
+    _rejected(chosen, "candidateSelection.chosen")
+
+
+def test_a_changed_selection_rule_is_rejected(chosen: Path):
+    def loosen(summary: dict) -> None:
+        summary["candidateSelection"]["rule"]["limitRatio"] = 0.9
+
+    _edit_summary(chosen, loosen)
+
+    _rejected(chosen, "candidateSelection.rule")
+
+
+def test_a_candidate_table_without_a_recorded_hash_is_rejected(chosen: Path):
+    def forget_the_hash(summary: dict) -> None:
+        summary["derivedEvidence"] = [item for item in summary["derivedEvidence"] if item["path"] != "candidates.csv"]
+
+    _edit_summary(chosen, forget_the_hash)
+
+    _rejected(chosen, "candidates.csv has no recorded hash")
+
+
+def test_a_candidate_table_the_summary_does_not_mention_is_rejected(chosen: Path):
+    def forget_the_selection(summary: dict) -> None:
+        del summary["candidateSelection"]
+
+    _edit_summary(chosen, forget_the_selection)
+
+    _rejected(chosen, "candidates.csv is not explained by the summary")
+
+
+def test_a_measured_fix_that_is_not_the_chosen_candidate_is_rejected(chosen: Path):
+    def another_commit(rows: list[dict]) -> None:
+        for row in rows:
+            if row["variant"] == "after":
+                row["commit"] = "d" * 40
+
+    _edit_rows(chosen, "runs.csv", another_commit)
+
+    _rejected(chosen, "the measured fix is commit dddddddddddd, the chosen candidate except is commit cccccccccccc")
+
+
+def test_a_candidate_statement_the_table_does_not_support_is_rejected(chosen: Path):
+    def rename(summary: dict) -> None:
+        for item in summary["candidateSelection"]["candidates"]:
+            item["stage"] = "SELECT something_else #000000"
+
+    _edit_summary(chosen, rename)
+
+    _rejected(chosen, "candidateSelection.except.stage")

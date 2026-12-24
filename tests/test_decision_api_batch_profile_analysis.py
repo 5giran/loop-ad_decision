@@ -1135,3 +1135,289 @@ def test_discarded_runs_are_listed_with_their_reasons(tmp_path: Path):
     (listed,) = summary["invalidRuns"]
     assert (listed["run"], listed["variant"]) == ("before-u0100000-06", "before")
     assert "k6 ended with exit code 1" in listed["reasons"]
+
+
+# --- choosing between ways to rewrite a statement --------------------------------
+
+CANDIDATE = "SELECT promotion_run_target_bindings #c0ffee"
+DIAGNOSES = [(users, statistics) for users in (100_000, 500_000) for statistics in ("analyzed", "none")]
+
+
+def measured_with_a_slow_read(source: Path, *, run_create_seconds: float = 20.0, build_seconds: float = 45.0) -> dict:
+    """Runs of the code as it is whose largest stage is the read of the bindings; both requests run it.
+
+    The build spends 4 s more reading the rows, so its stage takes 49 s.
+    """
+    for users in SIZES:
+        for repetition in range(1, 6):
+            create = run_create_profile()
+            create["stages"]["UPDATE promotion_audience_exclusion_members #cccccc"]["exclusiveSeconds"] = (
+                30.0 - run_create_seconds
+            )
+            create["stages"][SELECT_MEMBERS] = stage("sql", run_create_seconds, cpu=0.1, rows=3, first=2.0)
+            build = build_profile()
+            build["stages"][INSERT_UNITS]["exclusiveSeconds"] = 5.0
+            build["stages"][SELECT_MEMBERS]["exclusiveSeconds"] = build_seconds
+            database = {
+                "promotionRuns": 1,
+                "adExperimentUnits": TARGETED[users],
+                "userSegmentAssignments": TARGETED[users],
+                "adExperimentUnitsFingerprint": "abc",
+                "userSegmentAssignmentsFingerprint": "def",
+            }
+            record = run_record(variant="before", users=users, repetition=repetition, database=database)
+            write_run(source, f"before-u{users:07d}-{repetition:02d}", record, [create, build])
+    return _variants(source)
+
+
+def write_candidate(directory: Path, *, statement: str = CANDIDATE, commit: str = "c" * 40,
+                    seconds: dict | None = None, default: tuple[float | None, float] = (1.0, 2.0),
+                    skip: tuple = (), k6_exit: int = 0) -> Path:
+    """The plan diagnoses of one candidate, as diagnose_batch_plans.py leaves them.
+
+    seconds maps (users, statistics) to the time the statement took in run creation and in the
+    build; None for run creation leaves the statement out of that request.
+    """
+    for users, statistics in DIAGNOSES:
+        if (users, statistics) in skip:
+            continue
+        create_seconds, build_seconds = (seconds or {}).get((users, statistics), default)
+        run_directory = directory / f"plans-{statistics}-u{users:07d}"
+        run_directory.mkdir(parents=True)
+        record = {
+            "commit": commit, "users": users, "statistics": statistics, "k6ExitCode": k6_exit,
+            "finish": {"profiles": 2, "waitedSeconds": 1.0, "complete": True}, "batchSeconds": 30.0,
+        }
+        (run_directory / "run.json").write_text(json.dumps(record))
+        create = run_create_profile()
+        if create_seconds is not None:
+            create["stages"][statement] = stage("sql", create_seconds, calls=1)
+        build = build_profile()
+        for replaced in (SELECT_MEMBERS, SELECT_MEMBERS + " (rows)"):
+            del build["stages"][replaced]
+        build["stages"][statement] = stage("sql", build_seconds, calls=2)
+        (run_directory / "requests.jsonl").write_text(json.dumps(create) + "\n" + json.dumps(build) + "\n")
+    return directory
+
+
+def _selection(tmp_path: Path, **candidates: dict) -> dict:
+    variants = measured_with_a_slow_read(tmp_path / "raw")
+    rows = []
+    for name, options in candidates.items():
+        rows += analysis.load_candidate(name, CANDIDATE, write_candidate(tmp_path / name, **options))
+    return analysis.select_candidate(rows, variants["before"], analysis.fix_target(variants["before"]))
+
+
+def test_a_candidate_is_read_from_its_plan_diagnoses_one_row_per_request(tmp_path: Path):
+    rows = analysis.load_candidate("except", CANDIDATE, write_candidate(tmp_path / "except"))
+
+    assert {(row["users"], row["statistics"], row["request"]) for row in rows} == {
+        (users, statistics, request) for users, statistics in DIAGNOSES for request in ("run_create", "build")
+    }
+    assert len(rows) == 8
+    build = next(
+        row for row in rows if (row["users"], row["statistics"], row["request"]) == (100_000, "analyzed", "build")
+    )
+    assert build == {
+        "candidate": "except", "commit": "c" * 40, "users": 100_000, "statistics": "analyzed",
+        "request": "build", "stage": CANDIDATE, "calls": 2, "seconds": pytest.approx(2.0),
+    }
+
+
+def test_a_candidate_whose_statement_ran_in_no_request_of_a_diagnosis_is_refused(tmp_path: Path):
+    directory = write_candidate(tmp_path / "except")
+
+    with pytest.raises(ValueError, match="plans-analyzed-u0100000: no request ran SELECT x #000000"):
+        analysis.load_candidate("except", "SELECT x #000000", directory)
+
+
+def test_a_candidate_diagnosis_whose_batch_failed_is_refused(tmp_path: Path):
+    directory = write_candidate(tmp_path / "except", k6_exit=99)
+
+    with pytest.raises(ValueError, match="plans-analyzed-u0100000: the batch did not finish"):
+        analysis.load_candidate("except", CANDIDATE, directory)
+
+
+def test_a_directory_without_plan_diagnoses_is_not_a_candidate(tmp_path: Path):
+    with pytest.raises(ValueError, match="no plan diagnoses"):
+        analysis.load_candidate("except", CANDIDATE, tmp_path)
+
+
+def test_a_candidate_may_take_up_to_half_of_the_time_before_in_each_request(tmp_path: Path):
+    # Before: 20 s in run creation, 49 s in the build. Exactly half of each is still allowed.
+    selection = _selection(tmp_path, **{"except": {"default": (10.0, 24.5)}})
+
+    assert selection["targetStage"] == SELECT_MEMBERS
+    assert all(row["withinLimit"] for row in selection["rows"])
+    limits = {row["request"]: (row["beforeMedianSeconds"], row["limitSeconds"]) for row in selection["rows"]}
+    assert limits == {"run_create": (pytest.approx(20.0), pytest.approx(10.0)),
+                      "build": (pytest.approx(49.0), pytest.approx(24.5))}
+    assert len(selection["rows"]) == 8
+    assert selection["candidates"] == [
+        {"name": "except", "commit": "c" * 40, "stage": CANDIDATE, "discarded": False,
+         "longestSecondsAtPickUsers": pytest.approx(24.5)},
+    ]
+    assert selection["chosen"] == "except"
+
+
+def test_a_candidate_over_the_limit_in_one_request_of_one_diagnosis_is_discarded(tmp_path: Path):
+    # Fast everywhere, except run creation without statistics at the small size.
+    selection = _selection(tmp_path, count={"default": (0.1, 0.2), "seconds": {(100_000, "none"): (10.1, 0.2)}})
+
+    over = [row for row in selection["rows"] if not row["withinLimit"]]
+    assert [(row["users"], row["statistics"], row["request"]) for row in over] == [(100_000, "none", "run_create")]
+    assert selection["candidates"][0]["discarded"] is True
+    assert selection["chosen"] is None
+
+
+def test_the_candidate_whose_worst_time_at_the_larger_size_is_shortest_is_chosen(tmp_path: Path):
+    # "count" is faster in most diagnoses, but its worst time at 500,000 users is longer.
+    selection = _selection(
+        tmp_path,
+        count={"default": (0.1, 0.2), "seconds": {(500_000, "none"): (9.0, 0.2)}},
+        **{"except": {"default": (1.0, 2.0), "seconds": {(500_000, "analyzed"): (1.0, 6.0)}}},
+    )
+
+    worst = {item["name"]: item["longestSecondsAtPickUsers"] for item in selection["candidates"]}
+    assert worst == {"count": pytest.approx(9.0), "except": pytest.approx(6.0)}
+    assert [item["discarded"] for item in selection["candidates"]] == [False, False]
+    assert selection["chosen"] == "except"
+
+
+def test_a_discarded_candidate_is_not_chosen_however_fast_it_is_at_the_larger_size(tmp_path: Path):
+    selection = _selection(
+        tmp_path,
+        count={"default": (0.01, 0.02), "seconds": {(100_000, "none"): (15.0, 0.02)}},
+        **{"except": {"default": (1.0, 2.0)}},
+    )
+
+    assert selection["chosen"] == "except"
+
+
+def test_a_candidate_without_one_of_its_four_diagnoses_stops_the_selection(tmp_path: Path):
+    with pytest.raises(ValueError, match="except has no time for run_create at 500000 users, statistics none"):
+        _selection(tmp_path, **{"except": {"skip": ((500_000, "none"),)}})
+
+
+def test_a_candidate_must_have_run_in_every_request_that_ran_the_statement_before(tmp_path: Path):
+    with pytest.raises(ValueError, match="except has no time for run_create at 100000 users, statistics analyzed"):
+        _selection(tmp_path, **{"except": {"default": (None, 2.0)}})
+
+
+def test_candidates_cannot_be_chosen_between_before_there_is_a_stage_to_fix(tmp_path: Path):
+    rows = analysis.load_candidate("except", CANDIDATE, write_candidate(tmp_path / "except"))
+    _write_variant(tmp_path / "raw", "before", 100_000, killed=True)
+
+    with pytest.raises(ValueError, match="no stage to fix"):
+        analysis.select_candidate(rows, _variants(tmp_path / "raw")["before"], None)
+
+
+def measured_with_the_statement_replaced(source: Path, *, statement: str = CANDIDATE, commit: str = "c" * 40) -> None:
+    """Runs of a fix that sends another statement in place of the read of the bindings: 1 s and 2 s."""
+    for users in SIZES:
+        for repetition in range(1, 6):
+            create = run_create_profile()
+            create["stages"]["UPDATE promotion_audience_exclusion_members #cccccc"]["exclusiveSeconds"] = 10.0
+            create["stages"][statement] = stage("sql", 1.0, cpu=0.1, rows=3, first=2.0)
+            build = build_profile()
+            build["stages"][INSERT_UNITS]["exclusiveSeconds"] = 5.0
+            for replaced in (SELECT_MEMBERS, SELECT_MEMBERS + " (rows)"):
+                del build["stages"][replaced]
+            build["stages"][statement] = stage("sql", 2.0, cpu=0.5, calls=2, rows=4, first=2.0)
+            database = {
+                "promotionRuns": 1,
+                "adExperimentUnits": TARGETED[users],
+                "userSegmentAssignments": TARGETED[users],
+                "adExperimentUnitsFingerprint": "abc",
+                "userSegmentAssignmentsFingerprint": "def",
+            }
+            record = run_record(variant="after", commit=commit, users=users, repetition=repetition, database=database)
+            write_run(source, f"after-u{users:07d}-{repetition:02d}", record, [create, build])
+
+
+def two_candidates(tmp_path: Path) -> list[dict]:
+    """"except" (commit c...) stays within the limit; "count" (commit d...) is over it once."""
+    rows = analysis.load_candidate("except", CANDIDATE, write_candidate(tmp_path / "except"))
+    slow_once = {"default": (0.1, 0.2), "seconds": {(100_000, "none"): (15.0, 0.2)}}
+    return rows + analysis.load_candidate(
+        "count", CANDIDATE, write_candidate(tmp_path / "count", commit="d" * 40, **slow_once)
+    )
+
+
+def _evidence_with_candidates(tmp_path: Path, *, fix_commit: str | None = "c" * 40) -> tuple[dict, Path]:
+    source = tmp_path / "raw"
+    measured_with_a_slow_read(source)
+    if fix_commit is not None:
+        measured_with_the_statement_replaced(source, commit=fix_commit)
+    runs, discarded = analysis.load_runs(source)
+    output = tmp_path / "evidence"
+    summary = analysis.write_evidence(
+        output, runs, invalid=discarded, environment=None, recorded_at="2026-12-24",
+        harness_commit=None, code=[], sources=[], after_stage=CANDIDATE, candidates=two_candidates(tmp_path),
+    )
+    return summary, output
+
+
+def test_the_summary_records_which_candidate_was_chosen_and_the_table_every_time(tmp_path: Path):
+    summary, output = _evidence_with_candidates(tmp_path)
+
+    selection = summary["candidateSelection"]
+    assert selection["chosen"] == "except"
+    assert selection["path"] == "candidates.csv"
+    assert selection["targetStage"] == SELECT_MEMBERS
+    assert selection["rule"] == {
+        "sizes": [100_000, 500_000], "statistics": ["analyzed", "none"], "limitRatio": 0.5, "pickUsers": 500_000,
+    }
+    assert [(item["name"], item["discarded"]) for item in selection["candidates"]] == [("except", False), ("count", True)]
+    assert "rows" not in selection
+    table = _csv(output / "candidates.csv")
+    assert len(table) == 16
+    over = [row for row in table if row["within_limit"] == "False"]
+    assert [(row["candidate"], row["users"], row["statistics"], row["request"], row["seconds"], row["limit_seconds"])
+            for row in over] == [("count", "100000", "none", "run_create", "15.0", "10.0")]
+    assert "candidates.csv" in [item["path"] for item in summary["derivedEvidence"]]
+    assert summary["status"] == "passed"
+
+
+def test_candidates_can_be_recorded_before_the_fix_is_measured(tmp_path: Path):
+    summary, _ = _evidence_with_candidates(tmp_path, fix_commit=None)
+
+    assert summary["candidateSelection"]["chosen"] == "except"
+    assert summary["status"] == "incomplete"
+
+
+def test_measuring_a_fix_that_is_not_the_chosen_candidate_is_refused(tmp_path: Path):
+    with pytest.raises(ValueError, match="the fix that was measured is commit dddddddddddd, the chosen candidate"):
+        _evidence_with_candidates(tmp_path, fix_commit="d" * 40)
+
+
+def test_evidence_without_candidates_has_no_selection(tmp_path: Path):
+    summary, output = _evidence(tmp_path, diagnosis=DIAGNOSIS)
+
+    assert "candidateSelection" not in summary
+    assert not (output / "candidates.csv").exists()
+
+
+def test_a_candidate_is_given_as_its_name_its_statement_and_its_diagnoses():
+    assert analysis.candidate_argument(["except", CANDIDATE, "out/except"]) == (
+        "except", CANDIDATE, Path("out/except"),
+    )
+
+
+@pytest.mark.parametrize("values", [["Except one", CANDIDATE, "out/except"], ["except", " ", "out/except"]])
+def test_a_candidate_with_a_name_or_statement_that_cannot_be_used_is_refused(values: list[str]):
+    with pytest.raises(ValueError, match="--candidate"):
+        analysis.candidate_argument(values)
+
+
+def test_the_raw_files_a_candidate_was_read_from_are_listed(tmp_path: Path):
+    directory = write_candidate(tmp_path / "except")
+    (directory / "plans-none-u0100000" / "plans.txt").write_text("# plans\n")
+
+    files = analysis.candidate_source_files(directory)
+
+    assert [str(path.relative_to(directory)) for path in files][:3] == [
+        "plans-analyzed-u0100000/requests.jsonl", "plans-analyzed-u0100000/run.json",
+        "plans-analyzed-u0500000/requests.jsonl",
+    ]
+    assert len(files) == 8  # the two files the times come from, for each of the four diagnoses
