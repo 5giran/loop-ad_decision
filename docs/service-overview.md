@@ -1,6 +1,6 @@
-# loop-ad Decision API
+# loop-ad Decision API: 서비스 개요
 
-**포트폴리오 fork 안내:** 이 저장소는 크래프톤 정글 팀 프로젝트 [krafton-jungle-project-4team/loop-ad_decision](https://github.com/krafton-jungle-project-4team/loop-ad_decision)의 fork입니다. fork 이후에 추가한 변경은 이 저장소의 [병합된 PR 목록](https://github.com/5giran/loop-ad_decision/pulls?q=is%3Apr+is%3Amerged)에서 확인할 수 있습니다.
+이 문서는 팀 프로젝트의 서비스 소개입니다. 원래 저장소 README였던 내용을 옮긴 것이고, 이 fork에서 한 일은 [README](../README.md)에 있습니다.
 
 > 고객군 분석부터 콘텐츠 생성, 실험 배정, 성과 평가, 다음 실험까지 연결하는 AI 마케팅 의사결정 서비스
 
@@ -147,7 +147,7 @@ scripts/                 # 백필, 백테스트, 로컬 미리보기 도구
 
 ### 키 없이 데모 스택으로 실행
 
-Docker만 있으면 API 키 없이 run 생성 → 고객 배정 → 성과 평가를 실제 PostgreSQL·ClickHouse에서 실행해 볼 수 있습니다. 데이터는 모두 합성이고, 콘텐츠 생성과 next-loop는 포함하지 않습니다. 단계별 설명과 범위는 [로컬 데모 스택](docs/local-demo.md)에 있습니다.
+Docker만 있으면 API 키 없이 run 생성 → 고객 배정 → 성과 평가를 실제 PostgreSQL·ClickHouse에서 실행해 볼 수 있습니다. 데이터는 모두 합성이고, 콘텐츠 생성과 next-loop는 포함하지 않습니다. 단계별 설명과 범위는 [로컬 데모 스택](local-demo.md)에 있습니다.
 
 ```bash
 make demo-up
@@ -289,4 +289,4 @@ Decision does not provide active_ad_serving_assignments. 해당 광고 서빙 vi
 
 초기 `B6 next-loop`는 실제 분석·생성 adapter 연결을 `follow-up integration PR`로 분리했지만, 현재 `dev` 구현은 실패 고객군의 분석·생성·실행 연결을 서비스 내부에서 수행합니다.
 
-Promotion Run 응답 계약은 [`docs/contracts/decision-promotion-run-response.v1.json`](docs/contracts/decision-promotion-run-response.v1.json), uplift 학습 구조는 [`docs/uplift_modeling_architecture.md`](docs/uplift_modeling_architecture.md)에서 확인할 수 있습니다.
+Promotion Run 응답 계약은 [`docs/contracts/decision-promotion-run-response.v1.json`](contracts/decision-promotion-run-response.v1.json), uplift 학습 구조는 [`docs/uplift_modeling_architecture.md`](uplift_modeling_architecture.md)에서 확인할 수 있습니다.
