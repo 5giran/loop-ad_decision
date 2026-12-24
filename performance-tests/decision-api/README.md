@@ -9,6 +9,7 @@ Decision API가 부하를 받을 때 어떻게 동작하는지 로컬에서 재�
 | `tools/run_*.py` | 실험 실행. 원본은 저장소 최상위의 `artifacts/decision-api/`에 쌓인다(커밋하지 않음) |
 | `tools/analyze_*.py` | 원본을 `evidence/`의 CSV·SVG·`summary.json`으로 바꾼다 |
 | `tools/diagnose_*.py` | 원인을 보려고 한 번 채취하는 진단. 판정에는 쓰지 않는다 |
+| `tools/check_*.py` | 수정 하나의 전후를 실제 스택에서 확인하는 짧은 실행. 판정에는 쓰지 않는다 |
 | `tools/validate_evidence.py` | 커밋된 증거가 서로 맞는지 다시 계산해 확인한다 |
 | `evidence/` | 커밋하는 결과. [형식 설명](evidence/README.md) |
 | `artifacts/` | 커밋하지 않는 원본의 [경계 설명](artifacts/README.md) |
@@ -94,6 +95,11 @@ python performance-tests/decision-api/tools/diagnose_background_connections.py -
 python performance-tests/decision-api/tools/run_duplicate_run_create.py \
   --variant main=7c41961 --variant pool-5=0865fab --levels 200 --repetitions 5 \
   --output artifacts/decision-api/connection-pool-v1-burst-check
+
+# 풀의 세션을 전부 끊은 뒤 첫 요청을 수정 전후로 확인 (판정에는 쓰지 않는다). 약 3분
+# 결과를 증거에 넣으려면 analyze_connection_pool.py에 --recovery-check <이 출력 디렉터리>를 준다
+python performance-tests/decision-api/tools/check_pool_recovery.py \
+  --variant before=a85a39c --variant after=0f0ec32 --trials 5
 ```
 
 분석은 무효 규칙에 걸린 실행이 섞여 있으면 멈춘다. 그 실행 디렉터리를 `artifacts/decision-api/<실험>/invalid/`로 옮기고 `--first-repetition`으로 같은 번호를 다시 실행한다. 옮긴 실행은 `summary.json`의 `invalidRuns`에 사유와 함께 남는다.
