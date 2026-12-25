@@ -610,3 +610,38 @@ E-18이 미실행으로 남긴 "병합 이후 revision의 Gate 재실행"을 기
 | 미실행 | Dashboard consumer(RCC) 재검증, 운영 pool·부하·배포 smoke |
 
 latest lane은 fixed와 같은 Contract SHA를 가리켰다. 따라서 이번 실행은 외부 DDL 변화에 대한 추가 근거가 아니며, 병합 이후 코드가 고정 Contract에서 같은 21개 시나리오와 54개 제어 검사를 통과한다는 것만 보여준다. Dashboard consumer는 다른 저장소의 작업이라 이번에 다시 실행하지 않았다. E-17의 consumer PASS는 그 항목의 revision 조합에 한정한다.
+
+## E-20: RCG-13 추가와 선점 확인 문장 변경의 검증 (2026-12-24~25 KST)
+
+배정 배치 프로파일 실험([보고서](../../performance-tests/decision-api/evidence/experiments/assignment-batch-profile-v1/report.md))은 `AudienceSnapshotRepository.require_run_binding_set`의 `every_member_reserved` 식을 다시 쓴다. 이 식은 "스냅샷 멤버 전원이 그 binding의 consumed 예약을 갖는가"를 확인한다. 식을 바꾸기 전에 그 결과를 실제 PostgreSQL에서 고정하려고 RCG-13(하위 case 6개)을 추가했다. 이 항목은 세 가지를 기록한다: 추가한 case가 기존 문장에서 통과한다는 것, 식의 조건을 하나씩 무력화하면 해당 case만 실패한다는 것, 바꾼 문장에서도 같은 27개 case가 통과한다는 것.
+
+| 항목 | 실제 확인 값 |
+| --- | --- |
+| 추가한 case | RCG-13 `test_retry_rejects_run_whose_member_lost_its_reservation` 6개(`no-row`, `released`, `other-analysis`, `other-segment`, `other-plan`, `other-snapshot`). lane별 21개 → 27개 |
+| 기존 문장 + 새 case | commit `f9a5193`, `candidate_dirty=false`; `./scripts/run-contract-gate.sh` exit 0, `status=PASS`, Gate 기록 40초 |
+| fixed / latest / controls | Contract `0ec2cef`(latest도 같은 SHA로 해석됨); fixed 27개 8.853초, latest 27개 8.416초, controls 54개 9.309초; 실패·누락·incomplete 0 |
+| consumer bundle | fixed·latest 각 원본 응답 12개 `VERIFIED`; manifest sha256 fixed `af454a5e97fc…`, latest `9c54d008c449…` |
+| 입력 증거 | `source_sha256=f93870a93025…`, lock `29096e9fb427…`, baseline producer `e1de8b2`, DDL sha256 `bad4948fe474…`, PostgreSQL image digest `a132765ec351…` |
+| 변이 점검 (기존 문장) | `f9a5193`의 식에서 조건을 하나씩 무력화한 6개 변이를 각각 Gate로 실행. 6개 모두 exit 1, 예상한 RCG-13 case만 실패, 다른 case 실패 0 (아래 표) |
+| 수정 후보 `EXCEPT` | commit `10fad6e`; exit 0, `status=PASS`, 39초; fixed 27개 8.561초, latest 27개 8.624초, controls 54개 9.314초 |
+| 수정 후보 `count(*)` | commit `8f7f210`; exit 0, `status=PASS`, 38초; fixed 27개 8.607초, latest 27개 8.362초, controls 54개 9.150초. 실험의 후보 선택 규칙으로 탈락해 병합하지 않음(사용자 500,000명·통계 없음 진단의 run 생성에서 이 문장이 1,334.9초 걸려 한도 541.5초를 넘음). 브랜치 `perf/assignment-batch-count-candidate` |
+| 변이 점검 (바꾼 문장) | `10fad6e`의 식에 같은 6개 변이를 각각 Gate로 실행. 6개 모두 exit 1, 예상한 RCG-13 case만 실패, 다른 case 실패 0 (아래 표와 같음) |
+| 병합 대상 tree | commit `e6670f4`(`10fad6e`에 fork main `d9c0801`을 병합하고 분석 도구 수정과 실험 증거를 더한 것), `candidate_dirty=false`; exit 0, `status=PASS`, 42초; fixed 27개 9.429초, latest 27개 9.296초, controls 54개 9.380초 |
+| 정리 | 통과한 네 실행 모두 `cleanup_ok=true`; 마지막 실행 뒤 `org.loopad.run-contract-gate` label이 붙은 container와 volume 0개 |
+| fork CI | PR #11 run `51772778475`(head `eee4ff4`) `Fixed contract (required)` success; required·latest-warning artifact 2개 업로드 확인. 이 행을 더한 commit의 CI는 PR #11에 있다 |
+| 미실행 | Dashboard consumer(RCC) 재검증, 운영 pool·부하·배포 smoke |
+
+변이 점검은 Gate가 "통과했다"는 사실만으로는 새 case가 그 식을 실제로 검사하는지 알 수 없어서 했다. 변이마다 식의 한 부분을 항상 참이 되게 바꾸고 Gate를 실행해, 실패한 case 목록을 예상과 비교했다.
+
+| 변이 | 무력화한 부분 | 실패한 RCG-13 case (fixed·latest 동일) | 다른 실패 |
+| --- | --- | --- | --- |
+| `whole-check` | 식 전체 | 6개 전부 | 0 |
+| `state` | 예약 상태가 consumed인지 | `released` | 0 |
+| `target-analysis` | 예약의 analysis가 binding과 같은지 | `other-analysis` | 0 |
+| `segment` | 예약의 segment가 binding과 같은지 | `other-segment` | 0 |
+| `allocation-plan` | 예약의 allocation plan이 binding과 같은지 | `other-plan` | 0 |
+| `final-snapshot` | 예약의 snapshot이 binding과 같은지 | `other-snapshot` | 0 |
+
+`no-row` case는 조건 하나를 무력화해서는 실패하지 않는다. 예약 행 자체가 없으면 어느 조건을 지워도 "예약 없음"으로 남기 때문이다. 이 case는 식 전체를 지운 변이에서만 실패한다.
+
+latest lane은 fixed와 같은 Contract SHA를 가리켰다. 따라서 이 항목도 외부 DDL 변화에 대한 추가 근거가 아니다. 변이를 넣은 실행에서 latest lane의 실패는 Gate 규칙대로 `WARN_DRIFT`로 표시됐고, 판정은 fixed lane의 실패(exit 1)로 했다. 성능 수치(단계 시간, 전후 비교)는 이 문서가 아니라 실험 보고서에 있다.

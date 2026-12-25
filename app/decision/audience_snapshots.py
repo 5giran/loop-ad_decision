@@ -789,19 +789,17 @@ class AudienceSnapshotRepository:
                    AND excluded.state = 'consumed')
                     AS active_reservation_count,
                 NOT EXISTS (
-                    SELECT 1
+                    SELECT member.user_id
                     FROM segment_audience_members AS member
                     WHERE member.snapshot_id = binding.final_snapshot_id
-                      AND NOT EXISTS (
-                          SELECT 1
-                          FROM promotion_audience_exclusion_members AS excluded
-                          WHERE excluded.user_id = member.user_id
-                            AND excluded.target_analysis_id = binding.target_analysis_id
-                            AND excluded.segment_id = binding.segment_id
-                            AND excluded.allocation_plan_id = binding.allocation_plan_id
-                            AND excluded.final_snapshot_id = binding.final_snapshot_id
-                            AND excluded.state = 'consumed'
-                      )
+                    EXCEPT
+                    SELECT excluded.user_id
+                    FROM promotion_audience_exclusion_members AS excluded
+                    WHERE excluded.target_analysis_id = binding.target_analysis_id
+                      AND excluded.segment_id = binding.segment_id
+                      AND excluded.allocation_plan_id = binding.allocation_plan_id
+                      AND excluded.final_snapshot_id = binding.final_snapshot_id
+                      AND excluded.state = 'consumed'
                 ) AS every_member_reserved
             FROM promotion_run_target_bindings AS binding
             JOIN segment_audience_allocation_plans AS plan

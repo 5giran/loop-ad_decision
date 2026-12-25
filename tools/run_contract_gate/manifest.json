@@ -10,5 +10,6 @@
   "RCG-09": ["test_overlapping_target_binding_is_rejected"],
   "RCG-10": ["test_concurrent_requests_preserve_atomic_scope[commit]"],
   "RCG-11": ["test_concurrent_requests_preserve_atomic_scope[rollback]"],
-  "RCG-12": ["test_concurrent_requests_preserve_atomic_scope[overlap]", "test_concurrent_requests_preserve_atomic_scope[overlap-reverse]"]
+  "RCG-12": ["test_concurrent_requests_preserve_atomic_scope[overlap]", "test_concurrent_requests_preserve_atomic_scope[overlap-reverse]"],
+  "RCG-13": ["test_retry_rejects_run_whose_member_lost_its_reservation[no-row]", "test_retry_rejects_run_whose_member_lost_its_reservation[released]", "test_retry_rejects_run_whose_member_lost_its_reservation[other-analysis]", "test_retry_rejects_run_whose_member_lost_its_reservation[other-segment]", "test_retry_rejects_run_whose_member_lost_its_reservation[other-plan]", "test_retry_rejects_run_whose_member_lost_its_reservation[other-snapshot]"]
 }

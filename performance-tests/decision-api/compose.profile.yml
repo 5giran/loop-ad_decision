@@ -1,0 +1,17 @@
+# Adds stage timers to the API. Layered on top of the other two files:
+#
+#   docker compose -f compose.demo.yml \
+#     -f performance-tests/decision-api/compose.perf.yml \
+#     -f performance-tests/decision-api/compose.profile.yml ...
+#
+# The image and the application code are unchanged. The container starts
+# profiling/profiled_server.py, which attaches the timers and then starts the
+# same server. Profiles are written next to the run's other raw output.
+services:
+  decision-api:
+    command: ["python", "/perf/profiled_server.py"]
+    environment:
+      PERF_PROFILE_DIR: /perf-out
+    volumes:
+      - ./performance-tests/decision-api/profiling:/perf:ro
+      - ${PERF_OUTPUT_DIR:?PERF_OUTPUT_DIR is set by the experiment runner}:/perf-out

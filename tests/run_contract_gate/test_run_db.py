@@ -18,7 +18,7 @@ from app.config import REQUIRED_ENV_NAMES, load_settings
 from app.decision.audience_snapshots import AudienceSnapshotRepository
 from app.main import create_app
 from .responses import capture
-from .seed import ANALYSIS, PROMOTION, REQUEST, SEGMENTS, seed
+from .seed import ANALYSIS, PROMOTION, REQUEST, SEGMENTS, SOURCE, seed
 
 pytestmark = pytest.mark.skipif(
     'RCG_SCHEMA' not in os.environ,
@@ -253,6 +253,72 @@ def test_overlapping_target_binding_is_rejected(database):
     second = post(database, REQUEST)
     assert second.status_code == 409, second.text
     assert second.json()['detail']['code'] == 'segment_audience_target_already_run_bound'
+    assert observe(database) == before
+
+
+RESERVATIONS = 'promotion_audience_exclusion_members'
+RESERVATION_COLUMNS = ('project_id, promotion_id, user_id, target_analysis_id, segment_id, allocation_plan_id, '
+                       'final_snapshot_id, state, revision, reserved_at, consumed_at, released_at')
+OUTSIDER = 'rcg_user_outside_the_snapshot'
+# One way per condition of "this member holds a consumed reservation for this binding" to be false.
+LOST_RESERVATIONS = {
+    'no-row': ('DELETE FROM {table} WHERE user_id = %s', ()),
+    'released': ("UPDATE {table} SET state = 'released', consumed_at = NULL, released_at = now() WHERE user_id = %s", ()),
+    'other-analysis': ('UPDATE {table} SET target_analysis_id = %s WHERE user_id = %s', (SOURCE,)),
+    'other-segment': ('UPDATE {table} SET segment_id = %s WHERE user_id = %s', (SEGMENTS[2],)),
+    'other-plan': ('UPDATE {table} SET allocation_plan_id = %s WHERE user_id = %s', (uuid.UUID(int=13),)),
+    'other-snapshot': ('UPDATE {table} SET final_snapshot_id = %s WHERE user_id = %s', ('rcg_no_such_snapshot',)),
+}
+
+
+def take_reservation_from_a_member(database, run_id, variant):
+    """Commit a state no writer should leave: one member of segment A holds no consumed reservation for its binding.
+
+    The schema's triggers and foreign keys refuse these rows, so they are switched off for this
+    transaction only. A user outside the snapshot takes over a copy of the reservation first, so the
+    number of consumed reservations of the binding stays equal to the member count: the counts the
+    check also compares cannot be what rejects the run.
+    """
+    with psycopg.connect(**database, row_factory=dict_row) as connection:
+        binding = connection.execute(
+            'SELECT * FROM promotion_run_target_bindings WHERE promotion_run_id = %s AND segment_id = %s',
+            (run_id, SEGMENTS[0])).fetchone()
+        members = [row['user_id'] for row in connection.execute(
+            'SELECT user_id FROM segment_audience_members WHERE snapshot_id = %s ORDER BY user_id',
+            (binding['final_snapshot_id'],)).fetchall()]
+        member = members[0]
+        connection.execute("SET LOCAL session_replication_role = 'replica'")
+        copied = RESERVATION_COLUMNS.replace('user_id', '%s')
+        connection.execute(f'INSERT INTO {RESERVATIONS} ({RESERVATION_COLUMNS}) '
+                           f'SELECT {copied} FROM {RESERVATIONS} WHERE user_id = %s', (OUTSIDER, member))
+        statement, values = LOST_RESERVATIONS[variant]
+        changed = connection.execute(statement.format(table=RESERVATIONS), (*values, member)).rowcount
+        consumed = connection.execute(
+            f"SELECT count(*) AS n FROM {RESERVATIONS} WHERE target_analysis_id = %s AND segment_id = %s "
+            "AND allocation_plan_id = %s AND final_snapshot_id = %s AND state = 'consumed'",
+            (binding['target_analysis_id'], binding['segment_id'], binding['allocation_plan_id'],
+             binding['final_snapshot_id'])).fetchone()['n']
+        connection.commit()
+    return dict(member=member, members=len(members), changed=changed, consumed_reservations=consumed)
+
+
+@pytest.mark.parametrize('variant', list(LOST_RESERVATIONS))
+def test_retry_rejects_run_whose_member_lost_its_reservation(database, variant):
+    """RCG-13: a run is not reused once a member of its snapshot holds no consumed reservation for it.
+
+    RCG-02 is the other half: with the reservations untouched the same retry returns the run.
+    """
+    first = post(database, REQUEST)
+    assert first.status_code == 200, first.text
+    damage = take_reservation_from_a_member(database, first.json()['promotion_run_id'], variant)
+    assert damage['changed'] == 1
+    assert damage['consumed_reservations'] == damage['members'] == 2
+    before = observe(database)
+    retry = post(database, REQUEST)
+    assert retry.status_code == 409, retry.text
+    detail = retry.json()['detail']
+    assert detail['code'] == 'segment_audience_run_binding_invalid'
+    assert detail['reason'] == 'segment_audience_run_binding_invalid: ' + SEGMENTS[0]
     assert observe(database) == before
 
 

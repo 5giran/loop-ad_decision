@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-24",
-  "experimentCount": 3,
+  "generatedAt": "2026-12-25",
+  "experimentCount": 4,
   "statusCounts": {
-    "passed": 2,
+    "passed": 3,
     "follow_up_required": 1
   },
   "experiments": [
@@ -30,6 +30,14 @@
       "claimScope": "local_single_node_before_after_only",
       "summary": "experiments/connection-pool-v1/summary.json",
       "report": "experiments/connection-pool-v1/report.md"
+    },
+    {
+      "id": "assignment-batch-profile-v1",
+      "experimentVersion": "decision_api.assignment-batch-profile.v1",
+      "status": "passed",
+      "claimScope": "local_single_node_before_after_only",
+      "summary": "experiments/assignment-batch-profile-v1/summary.json",
+      "report": "experiments/assignment-batch-profile-v1/report.md"
     }
   ]
 }

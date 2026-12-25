@@ -3,15 +3,15 @@
 | 항목 | 내용 |
 |---|---|
 | 대상 독자 | Decision 개발자, 구현 에이전트, 리뷰어, 포트폴리오 독자 |
-| 상태 | PR 0~3 통합 완료 · Dashboard #246/#247 병합 완료 · dev(#402)·main(#403) 병합 완료 · fork main `1de7934` producer Gate 재검증 PASS(E-19) · Dashboard consumer 재검증 미실행 |
+| 상태 | PR 0~3 통합 완료 · Dashboard #246/#247 병합 완료 · dev(#402)·main(#403) 병합 완료 · fork main `1de7934` producer Gate 재검증 PASS(E-19) · RCG-13 추가와 선점 확인 문장 변경 검증(E-20) · Dashboard consumer 재검증 미실행 |
 | 기준 revision | fork main `1de7934` (upstream main `39b7237` + fork PR #1·#2) / 직전 검증 producer `9ace3b6` / baseline `e1de8b2` / Contract `0ec2cef` |
-| 마지막 확인 | 2026-12-23 KST |
+| 마지막 확인 | 2026-12-25 KST |
 
 **선택 고객군으로 run을 생성할 때, 실제 PostgreSQL 계약을 통과하고 재시도·실패 이후에도 올바른 데이터가 남는지 로컬과 PR CI에서 반복 검증하는 도구다. Decision의 실제 경합·원본 응답 bundle과 Dashboard의 실제 client→공유 변환→launch 소비 검증까지 구현·병합했다. 통합 브랜치는 dev(#402)와 main(#403)에 병합됐고, 그 뒤 fork main `1de7934`에서 producer Gate를 다시 실행해 통과했다([E-19](evidence-log.md#e-19-fork-main의-producer-gate-재검증-2026-12-23-kst)). Dashboard consumer는 그 revision으로 다시 검증하지 않았다.**
 
 초기 Gate가 **HTTP 200 전송 후 commit 실패·전체 rollback**을 발견했다. 이를 선행 서비스 [PR #394](https://github.com/krafton-jungle-project-4team/loop-ad_decision/pull/394)로 분리해 `integration/run-contract-gate`에 병합했다. 기존 PR 1 작업 파일을 보존하고 통합 commit을 반영한 뒤 전체 로컬 Gate를 구현했다.
 
-[기본 명령](developer-guide.md#2-로컬-기본-실행)은 고정·최신 DDL 각각 21개 DB 시나리오와 54개 제어 검사를 실행하고 JSON/JUnit·소스 증거·정리 결과를 남긴다. 고정 baseline의 실제 API가 만든 행과 provenance도 보존했다. PR #394~#399는 `integration/run-contract-gate`에 반영됐고, Dashboard #246/#247은 `main`에 병합됐다. 이 결과와 소비 artifact 검증은 [E-17](evidence-log.md#e-17-pr-3a-구현과-실제-경합bundle-검증) 후반에 기록했다. 이후의 dev·main 병합과 fork main에서의 producer Gate 재실행은 [E-19](evidence-log.md#e-19-fork-main의-producer-gate-재검증-2026-12-23-kst)에 기록했다. Dashboard consumer 재검증은 실행하지 않았다.
+[기본 명령](developer-guide.md#2-로컬-기본-실행)은 고정·최신 DDL 각각 27개 DB 시나리오와 54개 제어 검사를 실행하고 JSON/JUnit·소스 증거·정리 결과를 남긴다. 고정 baseline의 실제 API가 만든 행과 provenance도 보존했다. PR #394~#399는 `integration/run-contract-gate`에 반영됐고, Dashboard #246/#247은 `main`에 병합됐다. 이 결과와 소비 artifact 검증은 [E-17](evidence-log.md#e-17-pr-3a-구현과-실제-경합bundle-검증) 후반에 기록했다. 이후의 dev·main 병합과 fork main에서의 producer Gate 재실행은 [E-19](evidence-log.md#e-19-fork-main의-producer-gate-재검증-2026-12-23-kst)에 기록했다. Dashboard consumer 재검증은 실행하지 않았다.
 
 ## 읽는 순서
 
@@ -42,9 +42,9 @@
 | 실제 service·repository·transaction 경로 조사 | 확인 |
 | 원격 Decision dev / Contract main SHA 익명 조회 | 확인 — [조회 범위](evidence-log.md#현재-조사-기록) |
 | 새 worktree와 로컬 브랜치 | 준비 |
-| Gate 테스트·컨테이너 실행기·CI | 구현 및 integration CI 검증 완료; upstream #402 PR CI와 fork main `1de7934`의 로컬 실행·fork PR CI에서 PASS(E-19) |
+| Gate 테스트·컨테이너 실행기·CI | 구현 및 integration CI 검증 완료; upstream #402 PR CI와 fork main `1de7934`의 로컬 실행·fork PR CI에서 PASS(E-19); RCG-13을 더한 27개 case는 E-20 |
 | 기준 코드가 생성한 기존 row fixture | 생성·새 DB 복원·baseline/candidate 재사용 확인 |
-| 로컬·CI 실행 결과와 소요 시간 | PR 3A 로컬 fixed/latest 각 21 passed, controls 54 passed; E-17. 기존 PR 2 CI는 E-15. fork main 재실행(39초)은 E-19 |
+| 로컬·CI 실행 결과와 소요 시간 | PR 3A 로컬 fixed/latest 각 21 passed, controls 54 passed; E-17. 기존 PR 2 CI는 E-15. fork main 재실행(39초)은 E-19. RCG-13 추가 뒤 fixed/latest 각 27 passed, controls 54 passed(42초); E-20 |
 | PR / dev·main 병합 | Decision #394~#399 integration 병합 완료; Dashboard #246/#247 main 병합 완료; Decision #402(dev)·#403(main) 병합 완료 |
 
 ## 구현·제출 경계

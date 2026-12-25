@@ -1,0 +1,774 @@
+# ref 10fad6ed628c, 500000 users, statistics after the seed: analyzed. Plans of the statements that took 500 ms or longer in one batch, from auto_explain. Times include auto_explain's row counting and are not measurements.
+
+== 1. SELECT segment_audience_members #7d42ce | 1.019 s | logged 2026-12-24 09:50:23.272 UTC
+SELECT target.audience_reservation_state,
+       plan.status AS plan_status,
+       snapshot.status AS snapshot_status,
+       snapshot.snapshot_kind,
+       snapshot.source_snapshot_id,
+       snapshot.allocation_plan_id AS snapshot_allocation_plan_id,
+       snapshot.final_user_count,
+       (SELECT count(*) FROM segment_audience_members AS member
+        WHERE member.snapshot_id = snapshot.snapshot_id)
+           AS actual_member_count,
+       (SELECT count(*)
+        FROM promotion_audience_exclusion_members AS excluded
+        WHERE excluded.project_id = target.project_id
+          AND excluded.promotion_id = target.promotion_id
+          AND excluded.target_analysis_id = target.analysis_id
+          AND excluded.segment_id = target.segment_id
+          AND excluded.allocation_plan_id = target.allocation_plan_id
+          AND excluded.final_snapshot_id = target.audience_snapshot_id
+          AND excluded.state = target.audience_reservation_state)
+           AS reservation_count,
+       NOT EXISTS (
+           SELECT 1 FROM segment_audience_members AS member
+           WHERE member.snapshot_id = target.audience_snapshot_id
+             AND NOT EXISTS (
+                 SELECT 1
+                 FROM promotion_audience_exclusion_members AS excluded
+                 WHERE excluded.project_id = target.project_id
+                   AND excluded.promotion_id = target.promotion_id
+                   AND excluded.user_id = member.user_id
+                   AND excluded.target_analysis_id = target.analysis_id
+                   AND excluded.segment_id = target.segment_id
+                   AND excluded.allocation_plan_id = target.allocation_plan_id
+                   AND excluded.final_snapshot_id = target.audience_snapshot_id
+                   AND excluded.state = target.audience_reservation_state
+             )
+       ) AS every_member_reserved
+FROM promotion_target_segments AS target
+JOIN segment_audience_allocation_plans AS plan
+  ON plan.allocation_plan_id = target.allocation_plan_id
+JOIN segment_audience_snapshots AS snapshot
+  ON snapshot.snapshot_id = target.audience_snapshot_id
+WHERE target.analysis_id = $1
+  AND target.project_id = $2
+  AND target.campaign_id = $3
+  AND target.promotion_id = $4
+  AND target.segment_id = $5
+  AND target.audience_snapshot_id = $6
+  AND target.allocation_plan_id = $7
+FOR UPDATE OF target, plan
+
+LockRows  (cost=0.00..45357.36 rows=1 width=112) (actual rows=1 loops=1)
+  Buffers: shared hit=672975 read=25758 written=946
+  ->  Nested Loop  (cost=0.00..45357.35 rows=1 width=112) (actual rows=1 loops=1)
+        Buffers: shared hit=672973 read=25758 written=946
+        ->  Nested Loop  (cost=0.00..3.10 rows=1 width=141) (actual rows=1 loops=1)
+              Buffers: shared hit=3
+              ->  Seq Scan on promotion_target_segments target  (cost=0.00..2.08 rows=1 width=125) (actual rows=1 loops=1)
+                    Filter: ((allocation_plan_id = '7b0c1762-a3c8-55e5-bd7b-a8c6d3c3ffff'::uuid) AND ((audience_snapshot_id)::text = '47da3235-dbc4-5c6b-ab8b-5aa4e7cdc655'::text) AND ((analysis_id)::text = 'demo_analysis'::text) AND ((project_id)::text = 'demo_project'::text) AND ((campaign_id)::text = 'demo_campaign'::text) AND ((promotion_id)::text = 'demo_promotion'::text) AND ((segment_id)::text = 'demo_segment_a'::text))
+                    Rows Removed by Filter: 2
+                    Buffers: shared hit=2
+              ->  Seq Scan on segment_audience_allocation_plans plan  (cost=0.00..1.01 rows=1 width=32) (actual rows=1 loops=1)
+                    Filter: (allocation_plan_id = '7b0c1762-a3c8-55e5-bd7b-a8c6d3c3ffff'::uuid)
+                    Buffers: shared hit=1
+        ->  Seq Scan on segment_audience_snapshots snapshot  (cost=0.00..1.07 rows=1 width=93) (actual rows=1 loops=1)
+              Filter: ((snapshot_id)::text = '47da3235-dbc4-5c6b-ab8b-5aa4e7cdc655'::text)
+              Rows Removed by Filter: 5
+              Buffers: shared hit=1
+        SubPlan 1
+          ->  Aggregate  (cost=26726.67..26726.68 rows=1 width=8) (actual rows=1 loops=1)
+                Buffers: shared hit=2445 read=11365
+                ->  Seq Scan on segment_audience_members member  (cost=0.00..26310.00 rows=166667 width=0) (actual rows=166667 loops=1)
+                      Filter: ((snapshot_id)::text = (snapshot.snapshot_id)::text)
+                      Rows Removed by Filter: 833333
+                      Buffers: shared hit=2445 read=11365
+        SubPlan 2
+          ->  Aggregate  (cost=18624.89..18624.90 rows=1 width=8) (actual rows=1 loops=1)
+                Buffers: shared hit=4303 read=136
+                ->  Bitmap Heap Scan on promotion_audience_exclusion_members excluded  (cost=4458.21..18486.00 rows=55556 width=0) (actual rows=166667 loops=1)
+                      Recheck Cond: (((final_snapshot_id)::text = (target.audience_snapshot_id)::text) AND (allocation_plan_id = target.allocation_plan_id) AND ((segment_id)::text = (target.segment_id)::text) AND ((state)::text = (target.audience_reservation_state)::text))
+                      Filter: (((project_id)::text = (target.project_id)::text) AND ((promotion_id)::text = (target.promotion_id)::text) AND ((target_analysis_id)::text = (target.analysis_id)::text))
+                      Heap Blocks: exact=4167
+                      Buffers: shared hit=4303 read=136
+                      ->  BitmapAnd  (cost=4458.21..4458.21 rows=55556 width=0) (actual rows=0 loops=1)
+                            Buffers: shared hit=136 read=136
+                            ->  Bitmap Index Scan on idx_promotion_audience_exclusion_members_final_snapshot  (cost=0.00..1798.42 rows=166667 width=0) (actual rows=166667 loops=1)
+                                  Index Cond: ((final_snapshot_id)::text = (target.audience_snapshot_id)::text)
+                                  Buffers: shared read=136
+                            ->  Bitmap Index Scan on idx_promotion_audience_exclusion_members_plan_segment  (cost=0.00..2631.76 rows=166667 width=0) (actual rows=166667 loops=1)
+                                  Index Cond: ((allocation_plan_id = target.allocation_plan_id) AND ((segment_id)::text = (target.segment_id)::text) AND ((state)::text = (target.audience_reservation_state)::text))
+                                  Buffers: shared hit=136
+        SubPlan 3
+          ->  Nested Loop Anti Join  (cost=0.42..171669.34 rows=148148 width=0) (actual rows=0 loops=1)
+                Buffers: shared hit=666221 read=14257 written=946
+                ->  Seq Scan on segment_audience_members member_1  (cost=0.00..26310.00 rows=166667 width=28) (actual rows=166667 loops=1)
+                      Filter: ((snapshot_id)::text = (target.audience_snapshot_id)::text)
+                      Rows Removed by Filter: 833333
+                      Buffers: shared hit=1131 read=12679
+                ->  Index Scan using pk_promotion_audience_exclusion_members on promotion_audience_exclusion_members excluded_1  (cost=0.42..0.87 rows=1 width=28) (actual rows=1 loops=166667)
+                      Index Cond: (((project_id)::text = (target.project_id)::text) AND ((promotion_id)::text = (target.promotion_id)::text) AND ((user_id)::text = (member_1.user_id)::text))
+                      Filter: (((target_analysis_id)::text = (target.analysis_id)::text) AND ((segment_id)::text = (target.segment_id)::text) AND (allocation_plan_id = target.allocation_plan_id) AND ((final_snapshot_id)::text = (target.audience_snapshot_id)::text) AND ((state)::text = (target.audience_reservation_state)::text))
+                      Buffers: shared hit=665090 read=1578 written=946
+
+== 2. SELECT segment_audience_members #7d42ce | 1.028 s | logged 2026-12-24 09:50:24.302 UTC
+(statement as in 1)
+
+LockRows  (cost=0.00..45357.36 rows=1 width=112) (actual rows=1 loops=1)
+  Buffers: shared hit=670627 read=28107 written=974
+  ->  Nested Loop  (cost=0.00..45357.35 rows=1 width=112) (actual rows=1 loops=1)
+        Buffers: shared hit=670625 read=28107 written=974
+        ->  Nested Loop  (cost=0.00..3.10 rows=1 width=141) (actual rows=1 loops=1)
+              Buffers: shared hit=3
+              ->  Seq Scan on promotion_target_segments target  (cost=0.00..2.08 rows=1 width=125) (actual rows=1 loops=1)
+                    Filter: ((allocation_plan_id = '7b0c1762-a3c8-55e5-bd7b-a8c6d3c3ffff'::uuid) AND ((audience_snapshot_id)::text = 'cf77e1f7-66d2-5c84-afdf-0da4d9a19265'::text) AND ((analysis_id)::text = 'demo_analysis'::text) AND ((project_id)::text = 'demo_project'::text) AND ((campaign_id)::text = 'demo_campaign'::text) AND ((promotion_id)::text = 'demo_promotion'::text) AND ((segment_id)::text = 'demo_segment_b'::text))
+                    Rows Removed by Filter: 2
+                    Buffers: shared hit=2
+              ->  Seq Scan on segment_audience_allocation_plans plan  (cost=0.00..1.01 rows=1 width=32) (actual rows=1 loops=1)
+                    Filter: (allocation_plan_id = '7b0c1762-a3c8-55e5-bd7b-a8c6d3c3ffff'::uuid)
+                    Buffers: shared hit=1
+        ->  Seq Scan on segment_audience_snapshots snapshot  (cost=0.00..1.07 rows=1 width=93) (actual rows=1 loops=1)
+              Filter: ((snapshot_id)::text = 'cf77e1f7-66d2-5c84-afdf-0da4d9a19265'::text)
+              Rows Removed by Filter: 5
+              Buffers: shared hit=1
+        SubPlan 1
+          ->  Aggregate  (cost=26726.67..26726.68 rows=1 width=8) (actual rows=1 loops=1)
+                Buffers: shared hit=1163 read=12647 written=2
+                ->  Seq Scan on segment_audience_members member  (cost=0.00..26310.00 rows=166667 width=0) (actual rows=166667 loops=1)
+                      Filter: ((snapshot_id)::text = (snapshot.snapshot_id)::text)
+                      Rows Removed by Filter: 833333
+                      Buffers: shared hit=1163 read=12647 written=2
+        SubPlan 2
+          ->  Aggregate  (cost=18624.89..18624.90 rows=1 width=8) (actual rows=1 loops=1)
+                Buffers: shared hit=4305 read=135 written=8
+                ->  Bitmap Heap Scan on promotion_audience_exclusion_members excluded  (cost=4458.21..18486.00 rows=55556 width=0) (actual rows=166667 loops=1)
+                      Recheck Cond: (((final_snapshot_id)::text = (target.audience_snapshot_id)::text) AND (allocation_plan_id = target.allocation_plan_id) AND ((segment_id)::text = (target.segment_id)::text) AND ((state)::text = (target.audience_reservation_state)::text))
+                      Filter: (((project_id)::text = (target.project_id)::text) AND ((promotion_id)::text = (target.promotion_id)::text) AND ((target_analysis_id)::text = (target.analysis_id)::text))
+                      Heap Blocks: exact=4168
+                      Buffers: shared hit=4305 read=135 written=8
+                      ->  BitmapAnd  (cost=4458.21..4458.21 rows=55556 width=0) (actual rows=0 loops=1)
+                            Buffers: shared hit=137 read=135 written=8
+                            ->  Bitmap Index Scan on idx_promotion_audience_exclusion_members_final_snapshot  (cost=0.00..1798.42 rows=166667 width=0) (actual rows=166667 loops=1)
+                                  Index Cond: ((final_snapshot_id)::text = (target.audience_snapshot_id)::text)
+                                  Buffers: shared hit=1 read=135 written=8
+                            ->  Bitmap Index Scan on idx_promotion_audience_exclusion_members_plan_segment  (cost=0.00..2631.76 rows=166667 width=0) (actual rows=166667 loops=1)
+                                  Index Cond: ((allocation_plan_id = target.allocation_plan_id) AND ((segment_id)::text = (target.segment_id)::text) AND ((state)::text = (target.audience_reservation_state)::text))
+                                  Buffers: shared hit=136
+        SubPlan 3
+          ->  Nested Loop Anti Join  (cost=0.42..171669.34 rows=148148 width=0) (actual rows=0 loops=1)
+                Buffers: shared hit=665153 read=15325 written=964
+                ->  Seq Scan on segment_audience_members member_1  (cost=0.00..26310.00 rows=166667 width=28) (actual rows=166667 loops=1)
+                      Filter: ((snapshot_id)::text = (target.audience_snapshot_id)::text)
+                      Rows Removed by Filter: 833333
+                      Buffers: shared hit=62 read=13748
+                ->  Index Scan using pk_promotion_audience_exclusion_members on promotion_audience_exclusion_members excluded_1  (cost=0.42..0.87 rows=1 width=28) (actual rows=1 loops=166667)
+                      Index Cond: (((project_id)::text = (target.project_id)::text) AND ((promotion_id)::text = (target.promotion_id)::text) AND ((user_id)::text = (member_1.user_id)::text))
+                      Filter: (((target_analysis_id)::text = (target.analysis_id)::text) AND ((segment_id)::text = (target.segment_id)::text) AND (allocation_plan_id = target.allocation_plan_id) AND ((final_snapshot_id)::text = (target.audience_snapshot_id)::text) AND ((state)::text = (target.audience_reservation_state)::text))
+                      Buffers: shared hit=665091 read=1577 written=964
+
+== 3. UPDATE promotion_audience_exclusion_members #5ad2d3 | 4.083 s | logged 2026-12-24 09:50:28.386 UTC
+UPDATE promotion_audience_exclusion_members
+SET state = 'consumed', revision = $1,
+    consumed_at = coalesce(consumed_at, now()), released_at = NULL
+WHERE project_id = $2 AND promotion_id = $3
+  AND target_analysis_id = $4 AND segment_id = $5
+  AND allocation_plan_id = $6 AND final_snapshot_id = $7
+  AND state = 'reserved'
+
+Update on promotion_audience_exclusion_members  (cost=4385.01..18499.76 rows=0 width=0) (actual rows=0 loops=1)
+  Buffers: shared hit=3686003 read=2633 dirtied=13339 written=18629
+  ->  Bitmap Heap Scan on promotion_audience_exclusion_members  (cost=4385.01..18499.76 rows=53825 width=148) (actual rows=166667 loops=1)
+        Recheck Cond: (((final_snapshot_id)::text = '47da3235-dbc4-5c6b-ab8b-5aa4e7cdc655'::text) AND (allocation_plan_id = '7b0c1762-a3c8-55e5-bd7b-a8c6d3c3ffff'::uuid) AND ((segment_id)::text = 'demo_segment_a'::text) AND ((state)::text = 'reserved'::text))
+        Filter: (((project_id)::text = 'demo_project'::text) AND ((promotion_id)::text = 'demo_promotion'::text) AND ((target_analysis_id)::text = 'demo_analysis'::text))
+        Heap Blocks: exact=4167
+        Buffers: shared hit=2343 read=2096 written=1558
+        ->  BitmapAnd  (cost=4385.01..4385.01 rows=53825 width=0) (actual rows=0 loops=1)
+              Buffers: shared hit=136 read=136 written=37
+              ->  Bitmap Index Scan on idx_promotion_audience_exclusion_members_final_snapshot  (cost=0.00..1770.80 rows=164050 width=0) (actual rows=166667 loops=1)
+                    Index Cond: ((final_snapshot_id)::text = '47da3235-dbc4-5c6b-ab8b-5aa4e7cdc655'::text)
+                    Buffers: shared read=136 written=37
+              ->  Bitmap Index Scan on idx_promotion_audience_exclusion_members_plan_segment  (cost=0.00..2587.05 rows=164050 width=0) (actual rows=166667 loops=1)
+                    Index Cond: ((allocation_plan_id = '7b0c1762-a3c8-55e5-bd7b-a8c6d3c3ffff'::uuid) AND ((segment_id)::text = 'demo_segment_a'::text) AND ((state)::text = 'reserved'::text))
+                    Buffers: shared hit=136
+
+== 4. UPDATE promotion_audience_exclusion_members #5ad2d3 | 3.987 s | logged 2026-12-24 09:50:32.376 UTC
+(statement as in 3)
+
+Update on promotion_audience_exclusion_members  (cost=6069.09..25265.48 rows=0 width=0) (actual rows=0 loops=1)
+  Buffers: shared hit=3398676 read=6013 dirtied=15551 written=21865
+  ->  Bitmap Heap Scan on promotion_audience_exclusion_members  (cost=6069.09..25265.48 rows=77013 width=148) (actual rows=166667 loops=1)
+        Recheck Cond: (((final_snapshot_id)::text = 'cf77e1f7-66d2-5c84-afdf-0da4d9a19265'::text) AND (allocation_plan_id = '7b0c1762-a3c8-55e5-bd7b-a8c6d3c3ffff'::uuid) AND ((segment_id)::text = 'demo_segment_b'::text) AND ((state)::text = 'reserved'::text))
+        Filter: (((project_id)::text = 'demo_project'::text) AND ((promotion_id)::text = 'demo_promotion'::text) AND ((target_analysis_id)::text = 'demo_analysis'::text))
+        Heap Blocks: exact=4168
+        Buffers: shared hit=6 read=4434 written=3418
+        ->  BitmapAnd  (cost=6069.09..6069.09 rows=77013 width=0) (actual rows=0 loops=1)
+              Buffers: shared hit=4 read=268 written=254
+              ->  Bitmap Index Scan on idx_promotion_audience_exclusion_members_final_snapshot  (cost=0.00..2442.98 rows=228074 width=0) (actual rows=166667 loops=1)
+                    Index Cond: ((final_snapshot_id)::text = 'cf77e1f7-66d2-5c84-afdf-0da4d9a19265'::text)
+                    Buffers: shared hit=3 read=133 written=119
+              ->  Bitmap Index Scan on idx_promotion_audience_exclusion_members_plan_segment  (cost=0.00..3587.35 rows=228074 width=0) (actual rows=166667 loops=1)
+                    Index Cond: ((allocation_plan_id = '7b0c1762-a3c8-55e5-bd7b-a8c6d3c3ffff'::uuid) AND ((segment_id)::text = 'demo_segment_b'::text) AND ((state)::text = 'reserved'::text))
+                    Buffers: shared hit=1 read=135 written=135
+
+== 5. SELECT segment_audience_members #b431cb | 1.031 s | logged 2026-12-24 09:50:33.424 UTC
+SELECT
+    binding.segment_id,
+    binding.final_snapshot_id,
+    binding.allocation_plan_id,
+    binding.target_analysis_id,
+    plan.status AS plan_status,
+    snapshot.status AS snapshot_status,
+    snapshot.vector_version,
+    snapshot.vector_generation_id,
+    snapshot.source_cutoff,
+    snapshot.final_user_count,
+    snapshot.audience_status,
+    snapshot.snapshot_kind,
+    snapshot.source_snapshot_id,
+    snapshot.allocation_plan_id AS snapshot_allocation_plan_id,
+    target.audience_reservation_state,
+    generation.window_end AS generation_window_end,
+    generation.source_revision_cutoff
+        AS generation_source_revision_cutoff,
+    (SELECT count(*)
+     FROM segment_audience_members AS member
+     WHERE member.snapshot_id = binding.final_snapshot_id)
+        AS actual_member_count,
+    (SELECT count(*)
+     FROM promotion_audience_exclusion_members AS excluded
+     WHERE excluded.target_analysis_id = binding.target_analysis_id
+       AND excluded.segment_id = binding.segment_id
+       AND excluded.allocation_plan_id = binding.allocation_plan_id
+       AND excluded.final_snapshot_id = binding.final_snapshot_id
+       AND excluded.state = 'consumed')
+        AS active_reservation_count,
+    NOT EXISTS (
+        SELECT member.user_id
+        FROM segment_audience_members AS member
+        WHERE member.snapshot_id = binding.final_snapshot_id
+        EXCEPT
+        SELECT excluded.user_id
+        FROM promotion_audience_exclusion_members AS excluded
+        WHERE excluded.target_analysis_id = binding.target_analysis_id
+          AND excluded.segment_id = binding.segment_id
+          AND excluded.allocation_plan_id = binding.allocation_plan_id
+          AND excluded.final_snapshot_id = binding.final_snapshot_id
+          AND excluded.state = 'consumed'
+    ) AS every_member_reserved
+FROM promotion_run_target_bindings AS binding
+JOIN segment_audience_allocation_plans AS plan
+  ON plan.allocation_plan_id = binding.allocation_plan_id
+JOIN segment_audience_snapshots AS snapshot
+  ON snapshot.snapshot_id = binding.final_snapshot_id
+JOIN promotion_target_segments AS target
+  ON target.analysis_id = binding.target_analysis_id
+ AND target.segment_id = binding.segment_id
+ AND target.allocation_plan_id = binding.allocation_plan_id
+ AND target.audience_snapshot_id = binding.final_snapshot_id
+JOIN user_behavior_vector_search_generations AS generation
+  ON generation.vector_generation_id = snapshot.vector_generation_id
+WHERE binding.promotion_run_id = $1
+ORDER BY binding.segment_id ASC
+
+Nested Loop  (cost=3.16..147487.16 rows=1 width=840) (actual rows=2 loops=1)
+  Join Filter: ((snapshot.vector_generation_id)::text = (generation.vector_generation_id)::text)
+  Buffers: shared hit=13500 read=59843 written=4572, temp read=3436 written=3448
+  ->  Nested Loop  (cost=3.16..5.38 rows=1 width=807) (actual rows=2 loops=1)
+        Join Filter: ((snapshot.snapshot_id)::text = (binding.final_snapshot_id)::text)
+        Rows Removed by Join Filter: 7
+        Buffers: shared hit=8 read=3 written=3
+        ->  Nested Loop  (cost=3.16..4.25 rows=1 width=726) (actual rows=2 loops=1)
+              Join Filter: (binding.allocation_plan_id = plan.allocation_plan_id)
+              Buffers: shared hit=6 read=3 written=3
+              ->  Merge Join  (cost=3.16..3.23 rows=1 width=732) (actual rows=2 loops=1)
+                    Merge Cond: (((binding.segment_id)::text = (target.segment_id)::text) AND (binding.allocation_plan_id = target.allocation_plan_id) AND ((binding.final_snapshot_id)::text = (target.audience_snapshot_id)::text) AND ((binding.target_analysis_id)::text = (target.analysis_id)::text))
+                    Buffers: shared hit=4 read=3 written=3
+                    ->  Sort  (cost=1.11..1.11 rows=1 width=670) (actual rows=2 loops=1)
+                          Sort Key: binding.segment_id, binding.allocation_plan_id, binding.final_snapshot_id, binding.target_analysis_id
+                          Sort Method: quicksort  Memory: 25kB
+                          Buffers: shared hit=2 read=3 written=3
+                          ->  Seq Scan on promotion_run_target_bindings binding  (cost=0.00..1.10 rows=1 width=670) (actual rows=2 loops=1)
+                                Filter: ((promotion_run_id)::text = 'prun_demo_promotion_loop_1_3321c2d662325ce83d408fec_42f21219cb10'::text)
+                                Buffers: shared hit=1
+                    ->  Sort  (cost=2.05..2.06 rows=3 width=91) (actual rows=2 loops=1)
+                          Sort Key: target.segment_id, target.allocation_plan_id, target.audience_snapshot_id, target.analysis_id
+                          Sort Method: quicksort  Memory: 25kB
+                          Buffers: shared hit=2
+                          ->  Seq Scan on promotion_target_segments target  (cost=0.00..2.03 rows=3 width=91) (actual rows=3 loops=1)
+                                Buffers: shared hit=2
+              ->  Seq Scan on segment_audience_allocation_plans plan  (cost=0.00..1.01 rows=1 width=26) (actual rows=1 loops=2)
+                    Buffers: shared hit=2
+        ->  Seq Scan on segment_audience_snapshots snapshot  (cost=0.00..1.06 rows=6 width=147) (actual rows=4 loops=2)
+              Buffers: shared hit=2
+  ->  Seq Scan on user_behavior_vector_search_generations generation  (cost=0.00..1.01 rows=1 width=39) (actual rows=1 loops=2)
+        Buffers: shared hit=1 read=1
+  SubPlan 1
+    ->  Aggregate  (cost=26726.67..26726.68 rows=1 width=8) (actual rows=1 loops=2)
+          Buffers: shared hit=96 read=27524
+          ->  Seq Scan on segment_audience_members member  (cost=0.00..26310.00 rows=166667 width=0) (actual rows=166667 loops=2)
+                Filter: ((snapshot_id)::text = (binding.final_snapshot_id)::text)
+                Rows Removed by Filter: 833333
+                Buffers: shared hit=96 read=27524
+  SubPlan 2
+    ->  Aggregate  (cost=6.21..6.21 rows=1 width=8) (actual rows=1 loops=2)
+          Buffers: shared hit=4222 read=4823 written=4537
+          ->  Index Scan using idx_promotion_audience_exclusion_members_plan_segment on promotion_audience_exclusion_members excluded  (cost=0.42..6.20 rows=1 width=0) (actual rows=166667 loops=2)
+                Index Cond: ((allocation_plan_id = binding.allocation_plan_id) AND ((segment_id)::text = (binding.segment_id)::text) AND ((state)::text = 'consumed'::text))
+                Filter: (((target_analysis_id)::text = (binding.target_analysis_id)::text) AND ((final_snapshot_id)::text = (binding.final_snapshot_id)::text))
+                Buffers: shared hit=4222 read=4823 written=4537
+  SubPlan 3
+    ->  SetOp Except  (cost=120747.85..121581.19 rows=152483 width=520) (actual rows=0 loops=2)
+          Buffers: shared hit=9173 read=27492 written=32, temp read=3436 written=3448
+          ->  Sort  (cost=120747.85..121164.52 rows=166668 width=520) (actual rows=333334 loops=2)
+                Sort Key: "*SELECT* 1".user_id
+                Sort Method: external merge  Disk: 13744kB
+                Buffers: shared hit=9173 read=27492 written=32, temp read=3436 written=3448
+                ->  Append  (cost=0.00..28816.22 rows=166668 width=520) (actual rows=333334 loops=2)
+                      Buffers: shared hit=9173 read=27492 written=32
+                      ->  Subquery Scan on "*SELECT* 1"  (cost=0.00..27976.67 rows=166667 width=32) (actual rows=166667 loops=2)
+                            Buffers: shared hit=128 read=27492 written=32
+                            ->  Seq Scan on segment_audience_members member_1  (cost=0.00..26310.00 rows=166667 width=28) (actual rows=166667 loops=2)
+                                  Filter: ((snapshot_id)::text = (binding.final_snapshot_id)::text)
+                                  Rows Removed by Filter: 833333
+                                  Buffers: shared hit=128 read=27492 written=32
+                      ->  Subquery Scan on "*SELECT* 2"  (cost=0.42..6.21 rows=1 width=32) (actual rows=166667 loops=2)
+                            Buffers: shared hit=9045
+                            ->  Index Scan using idx_promotion_audience_exclusion_members_plan_segment on promotion_audience_exclusion_members excluded_1  (cost=0.42..6.20 rows=1 width=28) (actual rows=166667 loops=2)
+                                  Index Cond: ((allocation_plan_id = binding.allocation_plan_id) AND ((segment_id)::text = (binding.segment_id)::text) AND ((state)::text = 'consumed'::text))
+                                  Filter: (((target_analysis_id)::text = (binding.target_analysis_id)::text) AND ((final_snapshot_id)::text = (binding.final_snapshot_id)::text))
+                                  Buffers: shared hit=9045
+JIT:
+  Functions: 73
+  Options: Inlining false, Optimization false, Expressions true, Deforming true
+
+== 6. SELECT segment_audience_members #b431cb | 0.978 s | logged 2026-12-24 09:50:35.329 UTC
+(statement as in 5)
+
+Nested Loop  (cost=3.16..147487.16 rows=1 width=840) (actual rows=2 loops=1)
+  Join Filter: ((snapshot.vector_generation_id)::text = (generation.vector_generation_id)::text)
+  Buffers: shared hit=18326 read=55017 dirtied=8773, temp read=3436 written=3448
+  ->  Nested Loop  (cost=3.16..5.38 rows=1 width=807) (actual rows=2 loops=1)
+        Join Filter: ((snapshot.snapshot_id)::text = (binding.final_snapshot_id)::text)
+        Rows Removed by Join Filter: 7
+        Buffers: shared hit=11 dirtied=1
+        ->  Nested Loop  (cost=3.16..4.25 rows=1 width=726) (actual rows=2 loops=1)
+              Join Filter: (binding.allocation_plan_id = plan.allocation_plan_id)
+              Buffers: shared hit=9 dirtied=1
+              ->  Merge Join  (cost=3.16..3.23 rows=1 width=732) (actual rows=2 loops=1)
+                    Merge Cond: (((binding.segment_id)::text = (target.segment_id)::text) AND (binding.allocation_plan_id = target.allocation_plan_id) AND ((binding.final_snapshot_id)::text = (target.audience_snapshot_id)::text) AND ((binding.target_analysis_id)::text = (target.analysis_id)::text))
+                    Buffers: shared hit=7
+                    ->  Sort  (cost=1.11..1.11 rows=1 width=670) (actual rows=2 loops=1)
+                          Sort Key: binding.segment_id, binding.allocation_plan_id, binding.final_snapshot_id, binding.target_analysis_id
+                          Sort Method: quicksort  Memory: 25kB
+                          Buffers: shared hit=5
+                          ->  Seq Scan on promotion_run_target_bindings binding  (cost=0.00..1.10 rows=1 width=670) (actual rows=2 loops=1)
+                                Filter: ((promotion_run_id)::text = 'prun_demo_promotion_loop_1_3321c2d662325ce83d408fec_42f21219cb10'::text)
+                                Buffers: shared hit=1
+                    ->  Sort  (cost=2.05..2.06 rows=3 width=91) (actual rows=2 loops=1)
+                          Sort Key: target.segment_id, target.allocation_plan_id, target.audience_snapshot_id, target.analysis_id
+                          Sort Method: quicksort  Memory: 25kB
+                          Buffers: shared hit=2
+                          ->  Seq Scan on promotion_target_segments target  (cost=0.00..2.03 rows=3 width=91) (actual rows=3 loops=1)
+                                Buffers: shared hit=2
+              ->  Seq Scan on segment_audience_allocation_plans plan  (cost=0.00..1.01 rows=1 width=26) (actual rows=1 loops=2)
+                    Buffers: shared hit=2 dirtied=1
+        ->  Seq Scan on segment_audience_snapshots snapshot  (cost=0.00..1.06 rows=6 width=147) (actual rows=4 loops=2)
+              Buffers: shared hit=2
+  ->  Seq Scan on user_behavior_vector_search_generations generation  (cost=0.00..1.01 rows=1 width=39) (actual rows=1 loops=2)
+        Buffers: shared hit=1 read=1
+  SubPlan 1
+    ->  Aggregate  (cost=26726.67..26726.68 rows=1 width=8) (actual rows=1 loops=2)
+          Buffers: shared hit=96 read=27524
+          ->  Seq Scan on segment_audience_members member  (cost=0.00..26310.00 rows=166667 width=0) (actual rows=166667 loops=2)
+                Filter: ((snapshot_id)::text = (binding.final_snapshot_id)::text)
+                Rows Removed by Filter: 833333
+                Buffers: shared hit=96 read=27524
+  SubPlan 2
+    ->  Aggregate  (cost=6.21..6.21 rows=1 width=8) (actual rows=1 loops=2)
+          Buffers: shared hit=9045 dirtied=8772
+          ->  Index Scan using idx_promotion_audience_exclusion_members_plan_segment on promotion_audience_exclusion_members excluded  (cost=0.42..6.20 rows=1 width=0) (actual rows=166667 loops=2)
+                Index Cond: ((allocation_plan_id = binding.allocation_plan_id) AND ((segment_id)::text = (binding.segment_id)::text) AND ((state)::text = 'consumed'::text))
+                Filter: (((target_analysis_id)::text = (binding.target_analysis_id)::text) AND ((final_snapshot_id)::text = (binding.final_snapshot_id)::text))
+                Buffers: shared hit=9045 dirtied=8772
+  SubPlan 3
+    ->  SetOp Except  (cost=120747.85..121581.19 rows=152483 width=520) (actual rows=0 loops=2)
+          Buffers: shared hit=9173 read=27492, temp read=3436 written=3448
+          ->  Sort  (cost=120747.85..121164.52 rows=166668 width=520) (actual rows=333334 loops=2)
+                Sort Key: "*SELECT* 1".user_id
+                Sort Method: external merge  Disk: 13744kB
+                Buffers: shared hit=9173 read=27492, temp read=3436 written=3448
+                ->  Append  (cost=0.00..28816.22 rows=166668 width=520) (actual rows=333334 loops=2)
+                      Buffers: shared hit=9173 read=27492
+                      ->  Subquery Scan on "*SELECT* 1"  (cost=0.00..27976.67 rows=166667 width=32) (actual rows=166667 loops=2)
+                            Buffers: shared hit=128 read=27492
+                            ->  Seq Scan on segment_audience_members member_1  (cost=0.00..26310.00 rows=166667 width=28) (actual rows=166667 loops=2)
+                                  Filter: ((snapshot_id)::text = (binding.final_snapshot_id)::text)
+                                  Rows Removed by Filter: 833333
+                                  Buffers: shared hit=128 read=27492
+                      ->  Subquery Scan on "*SELECT* 2"  (cost=0.42..6.21 rows=1 width=32) (actual rows=166667 loops=2)
+                            Buffers: shared hit=9045
+                            ->  Index Scan using idx_promotion_audience_exclusion_members_plan_segment on promotion_audience_exclusion_members excluded_1  (cost=0.42..6.20 rows=1 width=28) (actual rows=166667 loops=2)
+                                  Index Cond: ((allocation_plan_id = binding.allocation_plan_id) AND ((segment_id)::text = (binding.segment_id)::text) AND ((state)::text = 'consumed'::text))
+                                  Filter: (((target_analysis_id)::text = (binding.target_analysis_id)::text) AND ((final_snapshot_id)::text = (binding.final_snapshot_id)::text))
+                                  Buffers: shared hit=9045
+JIT:
+  Functions: 73
+  Options: Inlining false, Optimization false, Expressions true, Deforming true
+
+== 7. SELECT segment_audience_members #b431cb | 0.885 s | logged 2026-12-24 09:51:07.724 UTC
+(statement as in 5)
+
+Nested Loop  (cost=3.16..167886.33 rows=1 width=840) (actual rows=2 loops=1)
+  Join Filter: ((snapshot.vector_generation_id)::text = (generation.vector_generation_id)::text)
+  Buffers: shared hit=13462 read=18583 written=13294, temp read=3436 written=3448
+  ->  Nested Loop  (cost=3.16..5.38 rows=1 width=807) (actual rows=2 loops=1)
+        Join Filter: ((snapshot.snapshot_id)::text = (binding.final_snapshot_id)::text)
+        Rows Removed by Join Filter: 7
+        Buffers: shared hit=3 read=4
+        ->  Nested Loop  (cost=3.16..4.25 rows=1 width=726) (actual rows=2 loops=1)
+              Join Filter: (binding.allocation_plan_id = plan.allocation_plan_id)
+              Buffers: shared hit=1 read=4
+              ->  Merge Join  (cost=3.16..3.23 rows=1 width=732) (actual rows=2 loops=1)
+                    Merge Cond: (((binding.segment_id)::text = (target.segment_id)::text) AND (binding.allocation_plan_id = target.allocation_plan_id) AND ((binding.final_snapshot_id)::text = (target.audience_snapshot_id)::text) AND ((binding.target_analysis_id)::text = (target.analysis_id)::text))
+                    Buffers: shared read=3
+                    ->  Sort  (cost=1.11..1.11 rows=1 width=670) (actual rows=2 loops=1)
+                          Sort Key: binding.segment_id, binding.allocation_plan_id, binding.final_snapshot_id, binding.target_analysis_id
+                          Sort Method: quicksort  Memory: 25kB
+                          Buffers: shared read=1
+                          ->  Seq Scan on promotion_run_target_bindings binding  (cost=0.00..1.10 rows=1 width=670) (actual rows=2 loops=1)
+                                Filter: ((promotion_run_id)::text = 'prun_demo_promotion_loop_1_3321c2d662325ce83d408fec_42f21219cb10'::text)
+                                Buffers: shared read=1
+                    ->  Sort  (cost=2.05..2.06 rows=3 width=91) (actual rows=2 loops=1)
+                          Sort Key: target.segment_id, target.allocation_plan_id, target.audience_snapshot_id, target.analysis_id
+                          Sort Method: quicksort  Memory: 25kB
+                          Buffers: shared read=2
+                          ->  Seq Scan on promotion_target_segments target  (cost=0.00..2.03 rows=3 width=91) (actual rows=3 loops=1)
+                                Buffers: shared read=2
+              ->  Seq Scan on segment_audience_allocation_plans plan  (cost=0.00..1.01 rows=1 width=26) (actual rows=1 loops=2)
+                    Buffers: shared hit=1 read=1
+        ->  Seq Scan on segment_audience_snapshots snapshot  (cost=0.00..1.06 rows=6 width=147) (actual rows=4 loops=2)
+              Buffers: shared hit=2
+  ->  Seq Scan on user_behavior_vector_search_generations generation  (cost=0.00..1.01 rows=1 width=39) (actual rows=1 loops=2)
+        Buffers: shared hit=2
+  SubPlan 1
+    ->  Aggregate  (cost=13577.89..13577.90 rows=1 width=8) (actual rows=1 loops=2)
+          Buffers: shared hit=469 read=6484 written=3698
+          ->  Index Only Scan using uq_segment_audience_members_snapshot_user on segment_audience_members member  (cost=0.55..13161.22 rows=166667 width=0) (actual rows=166667 loops=2)
+                Index Cond: (snapshot_id = (binding.final_snapshot_id)::text)
+                Heap Fetches: 0
+                Buffers: shared hit=469 read=6484 written=3698
+  SubPlan 2
+    ->  Aggregate  (cost=12702.88..12702.89 rows=1 width=8) (actual rows=1 loops=2)
+          Buffers: shared hit=2 read=9063 written=6906
+          ->  Index Scan using idx_promotion_audience_exclusion_members_final_snapshot on promotion_audience_exclusion_members excluded  (cost=0.42..12609.77 rows=37244 width=0) (actual rows=166667 loops=2)
+                Index Cond: ((final_snapshot_id)::text = (binding.final_snapshot_id)::text)
+                Filter: (((target_analysis_id)::text = (binding.target_analysis_id)::text) AND ((segment_id)::text = (binding.segment_id)::text) AND (allocation_plan_id = binding.allocation_plan_id) AND ((state)::text = 'consumed'::text))
+                Buffers: shared hit=2 read=9063 written=6906
+  SubPlan 3
+    ->  SetOp Except  (cost=141599.14..142618.69 rows=152483 width=520) (actual rows=0 loops=2)
+          Buffers: shared hit=12986 read=3032 written=2690, temp read=3436 written=3448
+          ->  Sort  (cost=141599.14..142108.91 rows=203911 width=520) (actual rows=333334 loops=2)
+                Sort Key: "*SELECT* 1".user_id
+                Sort Method: external merge  Disk: 13744kB
+                Buffers: shared hit=12986 read=3032 written=2690, temp read=3436 written=3448
+                ->  Append  (cost=0.55..28829.65 rows=203911 width=520) (actual rows=333334 loops=2)
+                      Buffers: shared hit=12986 read=3032 written=2690
+                      ->  Subquery Scan on "*SELECT* 1"  (cost=0.55..14827.89 rows=166667 width=32) (actual rows=166667 loops=2)
+                            Buffers: shared hit=3921 read=3032 written=2690
+                            ->  Index Only Scan using uq_segment_audience_members_snapshot_user on segment_audience_members member_1  (cost=0.55..13161.22 rows=166667 width=28) (actual rows=166667 loops=2)
+                                  Index Cond: (snapshot_id = (binding.final_snapshot_id)::text)
+                                  Heap Fetches: 0
+                                  Buffers: shared hit=3921 read=3032 written=2690
+                      ->  Subquery Scan on "*SELECT* 2"  (cost=0.42..12982.21 rows=37244 width=32) (actual rows=166667 loops=2)
+                            Buffers: shared hit=9065
+                            ->  Index Scan using idx_promotion_audience_exclusion_members_final_snapshot on promotion_audience_exclusion_members excluded_1  (cost=0.42..12609.77 rows=37244 width=28) (actual rows=166667 loops=2)
+                                  Index Cond: ((final_snapshot_id)::text = (binding.final_snapshot_id)::text)
+                                  Filter: (((target_analysis_id)::text = (binding.target_analysis_id)::text) AND ((segment_id)::text = (binding.segment_id)::text) AND (allocation_plan_id = binding.allocation_plan_id) AND ((state)::text = 'consumed'::text))
+                                  Buffers: shared hit=9065
+JIT:
+  Functions: 70
+  Options: Inlining false, Optimization false, Expressions true, Deforming true
+
+== 8. EXISTS #5efca1 | 1.098 s | logged 2026-12-24 09:51:23.733 UTC
+EXISTS (
+       SELECT 1
+       FROM ad_experiment_units AS unit
+       JOIN promotion_runs AS run
+         ON run.promotion_run_id = unit.promotion_run_id
+       JOIN ad_experiments AS experiment
+         ON experiment.ad_experiment_id = unit.ad_experiment_id
+       JOIN segment_audience_snapshots AS snapshot
+         ON snapshot.snapshot_id = unit.audience_snapshot_id
+       JOIN user_behavior_vector_search_generations AS generation
+         ON generation.vector_generation_id = unit.vector_generation_id
+       JOIN segment_assignment_executions AS execution
+         ON execution.promotion_run_id = unit.promotion_run_id
+        AND execution.segment_assignment_execution_id =
+            unit.segment_assignment_execution_id
+       JOIN promotion_run_target_bindings AS binding
+         ON binding.promotion_run_id = unit.promotion_run_id
+        AND binding.segment_id = unit.segment_id
+        AND binding.final_snapshot_id = unit.audience_snapshot_id
+       WHERE unit.segment_assignment_execution_id =
+               p_segment_assignment_execution_id
+         AND NOT (
+             unit.project_id = run.project_id
+             AND experiment.project_id = unit.project_id
+             AND experiment.promotion_run_id = unit.promotion_run_id
+             AND experiment.segment_id = unit.segment_id
+             AND snapshot.project_id = unit.project_id
+             AND snapshot.segment_id = unit.segment_id
+             AND snapshot.snapshot_kind = 'final'
+             AND snapshot.vector_generation_id = unit.vector_generation_id
+             AND generation.project_id = unit.project_id
+             AND generation.vector_version = snapshot.vector_version
+             AND execution.vector_version = generation.vector_version
+             AND generation.window_end <= unit.assigned_at
+             AND generation.source_revision_cutoff <= unit.assigned_at
+             AND snapshot.source_cutoff <= unit.assigned_at
+             AND execution.source_cutoff_at <= unit.assigned_at
+         )
+   )
+
+Result  (cost=28.71..28.72 rows=1 width=1) (actual rows=1 loops=1)
+  Buffers: shared hit=2666667 read=40333 written=15999
+  InitPlan 1 (returns $5)
+    ->  Nested Loop  (cost=22.08..28.71 rows=1 width=0) (actual rows=0 loops=1)
+          Join Filter: (((unit.project_id)::text <> (run.project_id)::text) OR ((experiment.project_id)::text <> (unit.project_id)::text) OR ((experiment.promotion_run_id)::text <> (unit.promotion_run_id)::text) OR ((experiment.segment_id)::text <> (unit.segment_id)::text) OR ((snapshot.project_id)::text <> (unit.project_id)::text) OR ((snapshot.segment_id)::text <> (unit.segment_id)::text) OR ((snapshot.snapshot_kind)::text <> 'final'::text) OR ((snapshot.vector_generation_id)::text <> (unit.vector_generation_id)::text) OR ((generation.project_id)::text <> (unit.project_id)::text) OR ((generation.vector_version)::text <> (snapshot.vector_version)::text) OR ((execution.vector_version)::text <> (generation.vector_version)::text) OR (generation.window_end > unit.assigned_at) OR (generation.source_revision_cutoff > unit.assigned_at) OR (snapshot.source_cutoff > unit.assigned_at) OR (execution.source_cutoff_at > unit.assigned_at))
+          Rows Removed by Join Filter: 333334
+          Buffers: shared hit=2666667 read=40333 written=15999
+          ->  Nested Loop  (cost=21.95..28.48 rows=1 width=1961) (actual rows=333334 loops=1)
+                Buffers: shared hit=2000001 read=40331 written=15997
+                ->  Nested Loop  (cost=21.82..28.27 rows=1 width=2314) (actual rows=333334 loops=1)
+                      Buffers: shared hit=1333335 read=40329 written=15995
+                      ->  Nested Loop  (cost=21.69..28.05 rows=1 width=1878) (actual rows=333334 loops=1)
+                            Buffers: shared hit=666668 read=40328 written=15994
+                            ->  Nested Loop  (cost=21.56..27.84 rows=1 width=2096) (actual rows=333334 loops=1)
+                                  Join Filter: (((unit.audience_snapshot_id)::text = (binding.final_snapshot_id)::text) AND ((binding.segment_id)::text = (unit.segment_id)::text))
+                                  Rows Removed by Join Filter: 333334
+                                  Buffers: shared hit=1 read=40327 written=15993
+                                  ->  Nested Loop  (cost=0.00..2.24 rows=1 width=1216) (actual rows=2 loops=1)
+                                        Join Filter: ((execution.promotion_run_id)::text = (binding.promotion_run_id)::text)
+                                        Buffers: shared hit=1 read=1 written=1
+                                        ->  Seq Scan on segment_assignment_executions execution  (cost=0.00..1.06 rows=1 width=562) (actual rows=1 loops=1)
+                                              Filter: ((segment_assignment_execution_id)::text = 'assign_exec_fb761f2d00683c9149e2cb2bfe1551479ed1c27f47bed1f4'::text)
+                                              Buffers: shared hit=1
+                                        ->  Seq Scan on promotion_run_target_bindings binding  (cost=0.00..1.08 rows=8 width=654) (actual rows=2 loops=1)
+                                              Buffers: shared read=1 written=1
+                                  ->  Bitmap Heap Scan on ad_experiment_units unit  (cost=21.56..25.58 rows=1 width=1534) (actual rows=333334 loops=2)
+                                        Recheck Cond: (((promotion_run_id)::text = (execution.promotion_run_id)::text) AND ((segment_assignment_execution_id)::text = 'assign_exec_fb761f2d00683c9149e2cb2bfe1551479ed1c27f47bed1f4'::text))
+                                        Heap Blocks: exact=39216
+                                        Buffers: shared read=40326 written=15992
+                                        ->  BitmapAnd  (cost=21.56..21.56 rows=1 width=0) (actual rows=0 loops=2)
+                                              Buffers: shared read=1110 written=641
+                                              ->  Bitmap Index Scan on idx_ad_experiment_units_run_arm  (cost=0.00..10.62 rows=294 width=0) (actual rows=333334 loops=2)
+                                                    Index Cond: ((promotion_run_id)::text = (execution.promotion_run_id)::text)
+                                                    Buffers: shared read=558 written=333
+                                              ->  Bitmap Index Scan on idx_ad_experiment_units_execution_arm  (cost=0.00..10.62 rows=294 width=0) (actual rows=333334 loops=2)
+                                                    Index Cond: ((segment_assignment_execution_id)::text = 'assign_exec_fb761f2d00683c9149e2cb2bfe1551479ed1c27f47bed1f4'::text)
+                                                    Buffers: shared read=552 written=308
+                            ->  Index Scan using promotion_runs_pkey on promotion_runs run  (cost=0.13..0.19 rows=1 width=436) (actual rows=1 loops=333334)
+                                  Index Cond: ((promotion_run_id)::text = (unit.promotion_run_id)::text)
+                                  Buffers: shared hit=666667 read=1 written=1
+                      ->  Index Scan using ad_experiments_pkey on ad_experiments experiment  (cost=0.13..0.19 rows=1 width=872) (actual rows=1 loops=333334)
+                            Index Cond: ((ad_experiment_id)::text = (unit.ad_experiment_id)::text)
+                            Buffers: shared hit=666667 read=1 written=1
+                ->  Index Scan using uq_segment_audience_snapshots_target_binding on segment_audience_snapshots snapshot  (cost=0.13..0.19 rows=1 width=112) (actual rows=1 loops=333334)
+                      Index Cond: ((snapshot_id)::text = (unit.audience_snapshot_id)::text)
+                      Buffers: shared hit=666666 read=2 written=2
+          ->  Index Scan using user_behavior_vector_search_generations_pkey on user_behavior_vector_search_generations generation  (cost=0.12..0.18 rows=1 width=70) (actual rows=1 loops=333334)
+                Index Cond: ((vector_generation_id)::text = (unit.vector_generation_id)::text)
+                Buffers: shared hit=666666 read=2 written=2
+
+== 9. EXISTS #cd7e78 | 1.226 s | logged 2026-12-24 09:51:24.960 UTC
+EXISTS (
+       (
+           SELECT
+               binding.segment_id,
+               binding.final_snapshot_id,
+               member.user_id
+           FROM promotion_run_target_bindings AS binding
+           JOIN segment_audience_members AS member
+             ON member.snapshot_id = binding.final_snapshot_id
+           WHERE binding.promotion_run_id = execution_row.promotion_run_id
+           EXCEPT
+           SELECT
+               unit.segment_id,
+               unit.audience_snapshot_id,
+               unit.user_id
+           FROM ad_experiment_units AS unit
+           WHERE unit.segment_assignment_execution_id =
+               p_segment_assignment_execution_id
+       )
+   ) OR EXISTS (
+       (
+           SELECT
+               unit.segment_id,
+               unit.audience_snapshot_id,
+               unit.user_id
+           FROM ad_experiment_units AS unit
+           WHERE unit.segment_assignment_execution_id =
+               p_segment_assignment_execution_id
+           EXCEPT
+           SELECT
+               binding.segment_id,
+               binding.final_snapshot_id,
+               member.user_id
+           FROM promotion_run_target_bindings AS binding
+           JOIN segment_audience_members AS member
+             ON member.snapshot_id = binding.final_snapshot_id
+           WHERE binding.promotion_run_id = execution_row.promotion_run_id
+       )
+   )
+
+Result  (cost=133819.02..133819.03 rows=1 width=1) (actual rows=1 loops=1)
+  Buffers: shared hit=7 read=53669 written=1, temp read=15332 written=15354
+  InitPlan 1 (returns $1)
+    ->  SetOp Except  (cost=133743.11..134996.05 rows=125000 width=956) (actual rows=0 loops=1)
+          Buffers: shared hit=3 read=26835, temp read=15332 written=15354
+          ->  Sort  (cost=133743.11..134056.35 rows=125294 width=956) (actual rows=666668 loops=1)
+                Sort Key: "*SELECT* 1".segment_id, "*SELECT* 1".final_snapshot_id, "*SELECT* 1".user_id
+                Sort Method: external merge  Disk: 61328kB
+                Buffers: shared hit=3 read=26835, temp read=15332 written=15354
+                ->  Append  (cost=0.55..17783.87 rows=125294 width=956) (actual rows=666668 loops=1)
+                      Buffers: shared hit=3 read=26835
+                      ->  Subquery Scan on "*SELECT* 1"  (cost=0.55..16078.99 rows=125000 width=468) (actual rows=333334 loops=1)
+                            Buffers: shared hit=3 read=6951
+                            ->  Nested Loop  (cost=0.55..14828.99 rows=125000 width=464) (actual rows=333334 loops=1)
+                                  Buffers: shared hit=3 read=6951
+                                  ->  Seq Scan on promotion_run_target_bindings binding  (cost=0.00..1.10 rows=1 width=436) (actual rows=2 loops=1)
+                                        Filter: ((promotion_run_id)::text = 'prun_demo_promotion_loop_1_3321c2d662325ce83d408fec_42f21219cb10'::text)
+                                        Buffers: shared hit=1
+                                  ->  Index Only Scan using uq_segment_audience_members_snapshot_user on segment_audience_members member  (cost=0.55..13161.22 rows=166667 width=57) (actual rows=166667 loops=2)
+                                        Index Cond: (snapshot_id = (binding.final_snapshot_id)::text)
+                                        Heap Fetches: 0
+                                        Buffers: shared hit=2 read=6951
+                      ->  Subquery Scan on "*SELECT* 2"  (cost=10.69..1078.41 rows=294 width=956) (actual rows=333334 loops=1)
+                            Buffers: shared read=19884
+                            ->  Bitmap Heap Scan on ad_experiment_units unit  (cost=10.69..1075.47 rows=294 width=952) (actual rows=333334 loops=1)
+                                  Recheck Cond: ((segment_assignment_execution_id)::text = 'assign_exec_fb761f2d00683c9149e2cb2bfe1551479ed1c27f47bed1f4'::text)
+                                  Heap Blocks: exact=19608
+                                  Buffers: shared read=19884
+                                  ->  Bitmap Index Scan on idx_ad_experiment_units_execution_arm  (cost=0.00..10.62 rows=294 width=0) (actual rows=333334 loops=1)
+                                        Index Cond: ((segment_assignment_execution_id)::text = 'assign_exec_fb761f2d00683c9149e2cb2bfe1551479ed1c27f47bed1f4'::text)
+                                        Buffers: shared read=276
+  InitPlan 2 (returns $3)
+    ->  HashSetOp Except  (cost=10.69..18723.58 rows=287 width=956) (actual rows=0 loops=1)
+          Buffers: shared hit=4 read=26834 written=1
+          ->  Append  (cost=10.69..17783.87 rows=125294 width=956) (actual rows=666668 loops=1)
+                Buffers: shared hit=4 read=26834 written=1
+                ->  Subquery Scan on "*SELECT* 1_1"  (cost=10.69..1078.41 rows=294 width=956) (actual rows=333334 loops=1)
+                      Buffers: shared hit=1 read=19883 written=1
+                      ->  Bitmap Heap Scan on ad_experiment_units unit_1  (cost=10.69..1075.47 rows=294 width=952) (actual rows=333334 loops=1)
+                            Recheck Cond: ((segment_assignment_execution_id)::text = 'assign_exec_fb761f2d00683c9149e2cb2bfe1551479ed1c27f47bed1f4'::text)
+                            Heap Blocks: exact=19608
+                            Buffers: shared hit=1 read=19883 written=1
+                            ->  Bitmap Index Scan on idx_ad_experiment_units_execution_arm  (cost=0.00..10.62 rows=294 width=0) (actual rows=333334 loops=1)
+                                  Index Cond: ((segment_assignment_execution_id)::text = 'assign_exec_fb761f2d00683c9149e2cb2bfe1551479ed1c27f47bed1f4'::text)
+                                  Buffers: shared read=276
+                ->  Subquery Scan on "*SELECT* 2_1"  (cost=0.55..16078.99 rows=125000 width=468) (actual rows=333334 loops=1)
+                      Buffers: shared hit=3 read=6951
+                      ->  Nested Loop  (cost=0.55..14828.99 rows=125000 width=464) (actual rows=333334 loops=1)
+                            Buffers: shared hit=3 read=6951
+                            ->  Seq Scan on promotion_run_target_bindings binding_1  (cost=0.00..1.10 rows=1 width=436) (actual rows=2 loops=1)
+                                  Filter: ((promotion_run_id)::text = 'prun_demo_promotion_loop_1_3321c2d662325ce83d408fec_42f21219cb10'::text)
+                                  Buffers: shared read=1
+                            ->  Index Only Scan using uq_segment_audience_members_snapshot_user on segment_audience_members member_1  (cost=0.55..13161.22 rows=166667 width=57) (actual rows=166667 loops=2)
+                                  Index Cond: (snapshot_id = (binding_1.final_snapshot_id)::text)
+                                  Heap Fetches: 0
+                                  Buffers: shared hit=3 read=6950
+JIT:
+  Functions: 28
+  Options: Inlining false, Optimization false, Expressions true, Deforming true
+
+== 10. EXISTS #31872e | 0.704 s | logged 2026-12-24 09:51:25.671 UTC
+EXISTS (
+       (
+           SELECT
+               unit.user_id,
+               unit.segment_id,
+               unit.ad_experiment_id,
+               unit.assigned_at
+           FROM ad_experiment_units AS unit
+           WHERE unit.segment_assignment_execution_id =
+                   p_segment_assignment_execution_id
+             AND unit.arm = 'treatment'
+           EXCEPT
+           SELECT
+               assignment.user_id,
+               assignment.segment_id,
+               assignment.ad_experiment_id,
+               assignment.assigned_at
+           FROM user_segment_assignments AS assignment
+           WHERE assignment.segment_assignment_execution_id =
+               p_segment_assignment_execution_id
+       )
+   ) OR EXISTS (
+       (
+           SELECT
+               assignment.user_id,
+               assignment.segment_id,
+               assignment.ad_experiment_id,
+               assignment.assigned_at
+           FROM user_segment_assignments AS assignment
+           WHERE assignment.segment_assignment_execution_id =
+               p_segment_assignment_execution_id
+           EXCEPT
+           SELECT
+               unit.user_id,
+               unit.segment_id,
+               unit.ad_experiment_id,
+               unit.assigned_at
+           FROM ad_experiment_units AS unit
+           WHERE unit.segment_assignment_execution_id =
+                   p_segment_assignment_execution_id
+             AND unit.arm = 'treatment'
+       )
+   )
+
+Result  (cost=947.02..947.03 rows=1 width=1) (actual rows=1 loops=1)
+  Buffers: shared hit=1 read=73651
+  InitPlan 1 (returns $0)
+    ->  HashSetOp Except  (cost=0.41..932.88 rows=1 width=964) (actual rows=0 loops=1)
+          Buffers: shared read=36826
+          ->  Append  (cost=0.41..930.37 rows=251 width=964) (actual rows=666668 loops=1)
+                Buffers: shared read=36826
+                ->  Subquery Scan on "*SELECT* 1"  (cost=0.41..8.44 rows=1 width=964) (actual rows=333334 loops=1)
+                      Buffers: shared read=19884
+                      ->  Index Scan using idx_ad_experiment_units_execution_arm on ad_experiment_units unit  (cost=0.41..8.43 rows=1 width=960) (actual rows=333334 loops=1)
+                            Index Cond: (((segment_assignment_execution_id)::text = 'assign_exec_fb761f2d00683c9149e2cb2bfe1551479ed1c27f47bed1f4'::text) AND ((arm)::text = 'treatment'::text))
+                            Buffers: shared read=19884
+                ->  Subquery Scan on "*SELECT* 2"  (cost=10.35..920.67 rows=250 width=964) (actual rows=333334 loops=1)
+                      Buffers: shared read=16942
+                      ->  Bitmap Heap Scan on user_segment_assignments assignment  (cost=10.35..918.17 rows=250 width=960) (actual rows=333334 loops=1)
+                            Recheck Cond: ((segment_assignment_execution_id)::text = 'assign_exec_fb761f2d00683c9149e2cb2bfe1551479ed1c27f47bed1f4'::text)
+                            Heap Blocks: exact=16667
+                            Buffers: shared read=16942
+                            ->  Bitmap Index Scan on idx_user_segment_assignments_execution_id  (cost=0.00..10.29 rows=250 width=0) (actual rows=333334 loops=1)
+                                  Index Cond: ((segment_assignment_execution_id)::text = 'assign_exec_fb761f2d00683c9149e2cb2bfe1551479ed1c27f47bed1f4'::text)
+                                  Buffers: shared read=275
+  InitPlan 2 (returns $1)
+    ->  HashSetOp Except  (cost=10.35..932.88 rows=244 width=964) (actual rows=0 loops=1)
+          Buffers: shared hit=1 read=36825
+          ->  Append  (cost=10.35..930.37 rows=251 width=964) (actual rows=666668 loops=1)
+                Buffers: shared hit=1 read=36825
+                ->  Subquery Scan on "*SELECT* 1_1"  (cost=10.35..920.67 rows=250 width=964) (actual rows=333334 loops=1)
+                      Buffers: shared hit=1 read=16941
+                      ->  Bitmap Heap Scan on user_segment_assignments assignment_1  (cost=10.35..918.17 rows=250 width=960) (actual rows=333334 loops=1)
+                            Recheck Cond: ((segment_assignment_execution_id)::text = 'assign_exec_fb761f2d00683c9149e2cb2bfe1551479ed1c27f47bed1f4'::text)
+                            Heap Blocks: exact=16667
+                            Buffers: shared hit=1 read=16941
+                            ->  Bitmap Index Scan on idx_user_segment_assignments_execution_id  (cost=0.00..10.29 rows=250 width=0) (actual rows=333334 loops=1)
+                                  Index Cond: ((segment_assignment_execution_id)::text = 'assign_exec_fb761f2d00683c9149e2cb2bfe1551479ed1c27f47bed1f4'::text)
+                                  Buffers: shared read=275
+                ->  Subquery Scan on "*SELECT* 2_1"  (cost=0.41..8.44 rows=1 width=964) (actual rows=333334 loops=1)
+                      Buffers: shared read=19884
+                      ->  Index Scan using idx_ad_experiment_units_execution_arm on ad_experiment_units unit_1  (cost=0.41..8.43 rows=1 width=960) (actual rows=333334 loops=1)
+                            Index Cond: (((segment_assignment_execution_id)::text = 'assign_exec_fb761f2d00683c9149e2cb2bfe1551479ed1c27f47bed1f4'::text) AND ((arm)::text = 'treatment'::text))
+                            Buffers: shared read=19884
+
+== 11. SELECT assert_uplift_assignment_execution() #983397 | 3.358 s | logged 2026-12-24 09:51:25.983 UTC
+SELECT assert_uplift_assignment_execution(
+       p_segment_assignment_execution_id
+   )
+
+Result  (cost=0.00..0.26 rows=1 width=4) (actual rows=1 loops=1)
+  Buffers: shared hit=2667491 read=207224 written=16072, temp read=15332 written=15354
+
+== 12. SELECT finalize_uplift_assignment_execution() #b7f4c9 | 3.359 s | logged 2026-12-24 09:51:27.174 UTC
+SELECT finalize_uplift_assignment_execution($1)
+
+Result  (cost=0.00..0.26 rows=1 width=4) (actual rows=1 loops=1)
+  Buffers: shared hit=2667529 read=207241 dirtied=2 written=16081, temp read=15332 written=15354

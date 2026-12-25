@@ -4,9 +4,13 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-TOOLS = Path(__file__).resolve().parents[1] / "performance-tests" / "decision-api" / "tools"
-if str(TOOLS) not in sys.path:
-    sys.path.insert(0, str(TOOLS))
+PERF = Path(__file__).resolve().parents[1] / "performance-tests" / "decision-api"
+TOOLS = PERF / "tools"
+# Mounted into the API container by the profiling experiment.
+PROFILING = PERF / "profiling"
+for directory in (TOOLS, PROFILING):
+    if str(directory) not in sys.path:
+        sys.path.insert(0, str(directory))
 
 import latency  # noqa: E402
 
