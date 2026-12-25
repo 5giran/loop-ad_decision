@@ -9,6 +9,7 @@ import copy
 import csv
 import hashlib
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -572,6 +573,26 @@ def test_a_candidate_table_the_summary_does_not_mention_is_rejected(chosen: Path
     _edit_summary(chosen, forget_the_selection)
 
     _rejected(chosen, "candidates.csv is not explained by the summary")
+
+
+def test_evidence_written_while_the_fix_is_still_being_measured_validates(tmp_path: Path):
+    source = tmp_path / "raw"
+    batch.measured_with_a_slow_read(source)
+    batch.measured_with_the_statement_replaced(source)
+    for unfinished in source.glob("after-u*-0[345]"):
+        shutil.rmtree(unfinished)
+    runs, discarded = analysis.load_runs(source)
+    root = tmp_path / "evidence"
+    experiment = root / "experiments" / EXPERIMENT
+    summary = analysis.write_evidence(
+        experiment, runs, invalid=discarded, environment={"hostMachine": "test"}, recorded_at="2026-12-25",
+        harness_commit=None, code=[], sources=[], after_stage=batch.CANDIDATE,
+        candidates=batch.two_candidates(tmp_path),
+    )
+    (experiment / "report.md").write_text("# report\n")
+    evidence.update_index(root, summary, generated_at="2026-12-25")
+
+    assert validate_evidence.validate(evidence_root=root) == [f"validated {EXPERIMENT} (incomplete)"]
 
 
 def test_a_measured_fix_that_is_not_the_chosen_candidate_is_rejected(chosen: Path):

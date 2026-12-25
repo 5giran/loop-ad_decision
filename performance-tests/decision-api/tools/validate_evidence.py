@@ -823,7 +823,9 @@ def _check_candidate_selection(
             f"the measured fix is commit {fix_commits[0][:12]}, "
             f"the chosen candidate {chosen} is commit {found[chosen]['commit'][:12]}",
         )
-        _same("decision.afterStage against the chosen candidate", decision.get("afterStage"), found[chosen]["stage"])
+        # Until every run of the fix is in, nothing is compared yet and there is no stage to check.
+        if "comparison" in decision:
+            _same("decision.afterStage against the chosen candidate", decision["afterStage"], found[chosen]["stage"])
 
 
 def _check_assignment_batch_profile(summary: dict, directory: Path) -> None:

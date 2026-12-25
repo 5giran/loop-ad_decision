@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -1501,6 +1502,26 @@ def test_candidates_can_be_recorded_before_the_fix_is_measured(tmp_path: Path):
 
     assert summary["candidateSelection"]["chosen"] == "except"
     assert summary["status"] == "incomplete"
+
+
+def test_candidates_can_be_recorded_while_the_fix_is_still_being_measured(tmp_path: Path):
+    source = tmp_path / "raw"
+    measured_with_a_slow_read(source)
+    measured_with_the_statement_replaced(source)
+    for unfinished in source.glob("after-u*-0[345]"):
+        shutil.rmtree(unfinished)
+    runs, discarded = analysis.load_runs(source)
+
+    summary = analysis.write_evidence(
+        tmp_path / "evidence", runs, invalid=discarded, environment=None, recorded_at="2026-12-25",
+        harness_commit=None, code=[], sources=[], after_stage=CANDIDATE, candidates=two_candidates(tmp_path),
+    )
+
+    assert summary["candidateSelection"]["chosen"] == "except"
+    assert summary["status"] == "incomplete"
+    assert summary["decision"]["missing"] == [
+        "after 100000 users: 2 of 5 runs", "after 500000 users: 2 of 5 runs", "after 1000000 users: 2 of 5 runs",
+    ]
 
 
 def test_measuring_a_fix_that_is_not_the_chosen_candidate_is_refused(tmp_path: Path):

@@ -1041,7 +1041,8 @@ def check_fix_is_the_chosen_candidate(selection: dict, variants: dict[str, dict]
             f"the fix that was measured is commit {after['commit'][:12]}, "
             f"the chosen candidate {chosen['name']} is commit {chosen['commit'][:12]}"
         )
-    if after_stage != chosen["stage"]:
+    # Until every run of the fix is in, nothing is compared yet and there is no stage to check.
+    if after_stage is not None and after_stage != chosen["stage"]:
         raise ValueError(
             f"the fix is compared under the stage {after_stage!r}, the chosen candidate's statement is {chosen['stage']!r}"
         )
