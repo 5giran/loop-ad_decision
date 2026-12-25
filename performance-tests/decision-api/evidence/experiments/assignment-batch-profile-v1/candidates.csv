@@ -1,0 +1,17 @@
+candidate,commit,users,statistics,request,stage,calls,seconds,before_median_seconds,limit_seconds,within_limit
+except,10fad6ed628c6d996e03d2edb470f53e3271601a,100000,analyzed,run_create,SELECT segment_audience_members #b431cb,1,0.420505,26.678679,13.339339,True
+except,10fad6ed628c6d996e03d2edb470f53e3271601a,100000,analyzed,build,SELECT segment_audience_members #b431cb,2,0.850908,53.474608,26.737304,True
+except,10fad6ed628c6d996e03d2edb470f53e3271601a,100000,none,run_create,SELECT segment_audience_members #b431cb,1,0.416916,26.678679,13.339339,True
+except,10fad6ed628c6d996e03d2edb470f53e3271601a,100000,none,build,SELECT segment_audience_members #b431cb,2,0.793527,53.474608,26.737304,True
+except,10fad6ed628c6d996e03d2edb470f53e3271601a,500000,analyzed,run_create,SELECT segment_audience_members #b431cb,1,1.045733,1082.997766,541.498883,True
+except,10fad6ed628c6d996e03d2edb470f53e3271601a,500000,analyzed,build,SELECT segment_audience_members #b431cb,2,1.88147,2168.191394,1084.095697,True
+except,10fad6ed628c6d996e03d2edb470f53e3271601a,500000,none,run_create,SELECT segment_audience_members #b431cb,1,0.394503,1082.997766,541.498883,True
+except,10fad6ed628c6d996e03d2edb470f53e3271601a,500000,none,build,SELECT segment_audience_members #b431cb,2,1.252789,2168.191394,1084.095697,True
+count,8f7f210ae81097f63a5022e00060e1bcbe4f76c4,100000,analyzed,run_create,SELECT segment_audience_members #5390d7,1,0.05678,26.678679,13.339339,True
+count,8f7f210ae81097f63a5022e00060e1bcbe4f76c4,100000,analyzed,build,SELECT segment_audience_members #5390d7,2,0.132543,53.474608,26.737304,True
+count,8f7f210ae81097f63a5022e00060e1bcbe4f76c4,100000,none,run_create,SELECT segment_audience_members #5390d7,1,0.06026,26.678679,13.339339,True
+count,8f7f210ae81097f63a5022e00060e1bcbe4f76c4,100000,none,build,SELECT segment_audience_members #5390d7,2,0.126182,53.474608,26.737304,True
+count,8f7f210ae81097f63a5022e00060e1bcbe4f76c4,500000,analyzed,run_create,SELECT segment_audience_members #5390d7,1,0.401603,1082.997766,541.498883,True
+count,8f7f210ae81097f63a5022e00060e1bcbe4f76c4,500000,analyzed,build,SELECT segment_audience_members #5390d7,2,0.695303,2168.191394,1084.095697,True
+count,8f7f210ae81097f63a5022e00060e1bcbe4f76c4,500000,none,run_create,SELECT segment_audience_members #5390d7,1,1334.946555,1082.997766,541.498883,False
+count,8f7f210ae81097f63a5022e00060e1bcbe4f76c4,500000,none,build,SELECT segment_audience_members #5390d7,2,0.866156,2168.191394,1084.095697,True
