@@ -33,7 +33,7 @@ from app.generation.schemas import (
 from app.main import create_app
 
 
-README_PATH = Path(__file__).resolve().parents[1] / "README.md"
+SERVICE_OVERVIEW_PATH = Path(__file__).resolve().parents[1] / "docs" / "service-overview.md"
 RUN_RESPONSE_FIXTURE_PATH = (
     Path(__file__).resolve().parents[1]
     / "docs"
@@ -328,8 +328,8 @@ def test_banner_artifact_html_uses_hotel_booking_language_not_shopping_terms() -
         assert not pattern.search(artifact_text), f"shopping term leaked: {label}"
 
 
-def test_readme_documents_decision_boundary_and_dashboard_serving_path() -> None:
-    readme = README_PATH.read_text(encoding="utf-8")
+def test_service_overview_documents_decision_boundary_and_dashboard_serving_path() -> None:
+    readme = SERVICE_OVERVIEW_PATH.read_text(encoding="utf-8")
 
     assert "lifecycle write API" in readme
     assert "Decision hot path" in readme

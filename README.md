@@ -1,292 +1,223 @@
 # loop-ad Decision API
 
-**포트폴리오 fork 안내:** 이 저장소는 크래프톤 정글 팀 프로젝트 [krafton-jungle-project-4team/loop-ad_decision](https://github.com/krafton-jungle-project-4team/loop-ad_decision)의 fork입니다. fork 이후에 추가한 변경은 이 저장소의 [병합된 PR 목록](https://github.com/5giran/loop-ad_decision/pulls?q=is%3Apr+is%3Amerged)에서 확인할 수 있습니다.
+[![CI](https://github.com/5giran/loop-ad_decision/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/5giran/loop-ad_decision/actions/workflows/ci.yml)
+[![Run Contract Gate](https://github.com/5giran/loop-ad_decision/actions/workflows/run-contract-gate.yml/badge.svg?branch=main)](https://github.com/5giran/loop-ad_decision/actions/workflows/run-contract-gate.yml)
 
-> 고객군 분석부터 콘텐츠 생성, 실험 배정, 성과 평가, 다음 실험까지 연결하는 AI 마케팅 의사결정 서비스
+숙박 프로모션의 고객군 분석, 콘텐츠 생성, 실험 배정, 성과 평가를 처리하는 FastAPI 서비스입니다. 크래프톤 정글 팀 프로젝트 [krafton-jungle-project-4team/loop-ad_decision](https://github.com/krafton-jungle-project-4team/loop-ad_decision)의 fork이고, 원본은 git 기준 기여자 5명이 2026-06-25부터 10-05까지 만들었습니다. 서비스 자체의 설명은 [docs/service-overview.md](docs/service-overview.md)에 있습니다.
 
-`loop-ad Decision`은 숙박 탐색, 클릭, 예약 데이터를 바탕으로 고객군을 분석하고 콘텐츠를 생성하는 AI 마케팅 의사결정 서비스입니다. 실험 배정과 성과 평가는 API와 배치 작업으로 처리합니다. 의사결정 결과를 미리 계산해 저장하므로 광고 노출 시점에는 Decision API를 호출하지 않고 Dashboard가 저장된 결과를 조회합니다.
+이 README는 그중 **제가 한 일**을 다룹니다. 두 시기로 나뉩니다.
 
-이 저장소는 다음 문제를 다룹니다.
+- **팀 프로젝트 기간.** 실행 생성·고객 배정·성과 평가·next-loop API가 있는 `app/decision`에 추가된 코드의 75%가 제 커밋입니다. 원본 저장소에 병합된 제 PR은 52개입니다.
+- **fork 이후.** 제가 만든 API가 부하를 받을 때 어떻게 동작하는지 로컬에서 재현했고, 측정으로 확인된 문제만 고쳤습니다. 모든 변경은 이 저장소의 [병합된 PR](https://github.com/5giran/loop-ad_decision/pulls?q=is%3Apr+is%3Amerged)로 남아 있습니다.
 
-- 행동 로그에서 프로모션에 반응할 가능성이 높은 고객군을 찾습니다.
-- 고객군별 근거와 브랜드 맥락을 반영한 콘텐츠 후보를 생성합니다.
-- 프로모션 실행과 광고 실험을 재시도해도 같은 결과가 유지되도록 관리합니다.
-- 노출·클릭·예약 이벤트로 성과를 평가하고, 실패한 고객군만 다음 루프로 보냅니다.
+## 한눈에 보기
 
-## 오프라인 검증 성과
+| 문제 | 한 일 | 측정 결과 | 근거 |
+| --- | --- | --- | --- |
+| commit이 실패했는데 클라이언트는 HTTP 200을 받는다 | 실제 PostgreSQL에서 API를 검증하는 도구(Run Contract Gate)를 만들어 결함을 재현하고 수정 | 수정 전: 200 응답 뒤 commit 실패. 수정 후: 500과 전체 rollback. 시나리오 27개와 제어 검사 54개가 PR마다 실행됨 | [사례 1](#사례-1-성공-응답을-보낸-뒤에-commit이-실패한다) |
+| 배치 하나가 도는 동안 서버 전체가 응답하지 않는다 | 서비스 호출을 이벤트 루프 밖으로 옮김 | 배치 중 `/health` 최대 지연 105.1초 → 66.4ms | [사례 2](#사례-2-배치-하나가-서버-전체를-멈춘다) |
+| 동시 요청이 PostgreSQL 연결 한도를 넘으면 요청이 실패한다 | 요청이 첫 쿼리를 보낼 때 크기 5의 풀에서 연결을 빌리게 함 | 가상 사용자 200명에서 run 생성 오류율 27.13% → 0%, 처리량 54.0 → 161.3 req/s | [사례 2](#사례-2-배치-하나가-서버-전체를-멈춘다) |
+| 사용자 100만 명의 배정 배치가 3.86시간 걸린다 | 단계별로 재서 시간의 99%를 쓰는 검증 조회 문장 하나를 찾고, 그 문장의 결과를 고정하는 검증 시나리오를 먼저 추가한 뒤 다시 씀 | 배치 13,910초 → 132초, 고친 문장 9,167초 → 3.2초. DB에 남은 결과는 같음 | [사례 3](#사례-3-100만-명-배치-시간의-99는-검증-조회-하나였다) |
+| 사용자 100만 명에서 벡터 검색이 느리다 | HNSW 인덱스 설정을 사전 기준으로 탐색 | 후보 검색 p95 113.20ms → 6.94ms(Recall@500 0.988). 고객군 전체 멤버 판정은 기준 미달로 도입하지 않음 | [사례 4](#사례-4-ann-검색-통과한-것과-통과하지-못한-것) |
 
-| 항목 | 결과 |
-| --- | ---: |
-| Expedia 전체 행동 로그 검증 규모 | 37,670,293건 |
-| 검증 사용자 | 1,198,786명 |
-| 전체 기준률보다 높은 고객군 후보 비율 | 90.70% |
-| 유효 후보를 찾은 시나리오 비율 | 100% |
-| 후보 평균 예약 전환율 향상 | +7.63%p |
+수치는 모두 한 대의 로컬 머신에서 같은 조건으로 잰 전후 비교입니다. 운영 환경의 수치가 아닙니다.
 
-Expedia 전체 행동 로그를 활용한 오프라인 평가에서 모든 시나리오의 유효한 고객군 후보를 찾았습니다. 후보의 90.70%가 전체 기준 예약률을 웃돌았으며, 후보 고객군의 평균 예약 전환율은 기준 대비 7.63%p 높았습니다. 평가 방법과 예측 오차를 포함한 전체 결과는 [검증 결과](#검증-결과)에서 확인할 수 있습니다.
+## 사례 1. 성공 응답을 보낸 뒤에 commit이 실패한다
 
-## 아키텍처
+**문제.** 광고 실험을 시작하는 run 생성 API는 같은 요청이 다시 와도 run을 하나만 만들어야 하고, 중간에 실패하면 행이 반쯤 남으면 안 됩니다. 기존 테스트는 이 동작을 fake repository와 commit 호출을 기록하는 가짜 연결로 검사했습니다. 실제 요청이 실제 PostgreSQL에 commit된 뒤의 상태를 확인하는 테스트는 없었습니다.
 
-```mermaid
-flowchart TD
-    Dashboard["Dashboard / 운영자"]
-    API["Decision API"]
-    Analysis["1. 고객군 분석<br/>행동·호텔·프로모션 근거"]
-    Generation["2. 콘텐츠 생성<br/>브랜드 맥락·생성 근거"]
-    Run["3. Promotion Run<br/>고객군별 Ad Experiment"]
-    Assignment["4. 배치 배정<br/>64차원 벡터·실험군 설계"]
-    Serving[("Aurora PostgreSQL<br/>배정·콘텐츠·실험 결과")]
-    Delivery["Dashboard 광고 실행<br/>DB 조회만 사용"]
-    Collector["Collector / SDK"]
-    Events[("ClickHouse<br/>행동·노출·클릭·예약 이벤트")]
-    Evaluation["5. 실험 평가<br/>유입률·예약 전환율"]
-    NextLoop["6. Next Loop<br/>실패 고객군만 재실행"]
-    Models["OpenAI / Gemini"]
+**한 일.** 실제 FastAPI 앱에 요청을 보내고, commit이 끝난 뒤 별도 연결로 DB를 다시 읽어 판정하는 검증 도구(Run Contract Gate)를 만들었습니다. 스키마는 팀의 계약 저장소에서 커밋 SHA를 고정해 받아 옵니다.
 
-    Dashboard -->|라이프사이클 요청| API
-    API --> Analysis --> Generation --> Run --> Assignment --> Serving
-    Models --> Generation
-    Events --> Analysis
-    Events --> Assignment
-    Serving --> Delivery --> Collector --> Events
-    Events --> Evaluation
-    Serving --> Evaluation --> NextLoop --> Analysis
-```
+**찾은 것.** 처음 실행한 시나리오 두 개 중 하나(RCG-07)에서 결함이 재현됐습니다. run과 고객군의 연결을 일부러 빠뜨리면 PostgreSQL의 지연 제약이 commit을 거절해야 합니다. DB는 실제로 거절했고 행도 남지 않았습니다. 그런데 클라이언트는 HTTP 200을 받았습니다. ASGI 수준에서 기록한 순서는 `응답 시작(200)` → `응답 본문 완료` → `CheckViolation`이었습니다.
 
-Decision API는 **계산 결과를 쓰는 서비스**입니다. 배너 조회, 리다이렉트, 이메일·문자 발송처럼 사용자 요청의 지연 시간에 직접 영향을 주는 기능은 Dashboard가 소유합니다. 이 경계 덕분에 모델과 외부 생성 API의 응답 시간이 광고 서빙 경로에 전파되지 않습니다.
+원인은 FastAPI가 `yield`를 쓰는 의존성의 정리 단계를 응답을 보낸 뒤에 실행한다는 점입니다. commit이 그 정리 단계에 있었습니다.
 
-## 주요 기능
+**고친 것.** run 생성 엔드포인트의 의존성을 `scope="function"`으로 바꿔 응답 전에 commit하게 했습니다([upstream PR #394](https://github.com/krafton-jungle-project-4team/loop-ad_decision/pull/394)). 수정 뒤 같은 시나리오는 HTTP 500과 전체 rollback으로 끝납니다. Gate 구현과 섞이지 않도록 서비스 수정을 별도 PR로 먼저 병합했습니다.
 
-### 1. 근거 기반 고객군 분석
-
-- 호텔 탐색, 클릭, 예약 시작·완료 신호를 64차원 행동 벡터로 표현합니다.
-- 프로모션 의도와 고객 행동을 함께 사용해 고객군 후보를 만들고 우선순위를 계산합니다.
-- 고객군 정의, 벡터, 표본, 선택 근거를 저장해 이후 생성과 실험이 같은 입력을 재사용하게 합니다.
-- 과거 행동과 미래 예약 라벨을 시간 기준으로 분리해 오프라인 성능을 검증합니다.
-
-### 2. 비동기 콘텐츠 생성
-
-- 브랜드 컨텍스트와 고객군 근거를 결합해 이메일·SMS·온사이트 배너 후보를 만듭니다.
-- 콘텐츠 생성 요청은 `202 Accepted`로 접수하고 DB 기반 coordinator가 처리합니다.
-- `Idempotency-Key`, lease, heartbeat, 재시도 정책으로 중복 생성과 작업 유실을 방지합니다.
-- 생성 원문, 프롬프트, 브랜드 자료, 이미지 결과에 SHA-256 메타데이터를 남겨 출처를 추적합니다.
-
-### 3. 재현 가능한 프로모션 실험
-
-- 한 프로모션 실행 안에서 고객군별 `ad_experiment`를 생성합니다.
-- 정렬·중복 제거한 고객군 범위를 SHA-256 fingerprint로 고정해 동일 요청의 멱등성을 보장합니다.
-- `all_treatment`와 결정적 `randomized_holdout` 실험 설계를 지원합니다.
-- 실행 범위, 콘텐츠, 고객 배정, 평가 결과의 lineage를 PostgreSQL에 함께 저장합니다.
-
-### 4. 대규모 고객 배정
-
-- ClickHouse에서 고객 행동 벡터를 읽고 후보를 검색한 뒤 cosine similarity로 재정렬합니다.
-- 최고 유사도가 실행 계약의 임계값보다 낮으면 fallback 정책을 적용합니다.
-- 같은 `promotion_run_id + user_id`는 재시도해도 같은 배정을 유지합니다.
-- 배정 결과에 고객군, 광고 실험, 콘텐츠 식별자를 함께 저장하므로 광고 실행 시 Decision 호출이 필요 없습니다.
-
-### 5. 평가와 실패 고객군 재실행
-
-- 광고 실험 단위로 유입률과 예약 전환율을 계산합니다.
-- 분모가 0이거나 표본이 부족한 경우를 성공·실패와 분리해 기록합니다.
-- 프로모션 전체를 `all_segments` 또는 `promotion_average` 기준으로 집계합니다.
-- 다음 루프에는 목표를 달성하지 못한 고객군만 포함하고 성공한 고객군은 그대로 유지합니다.
-
-## 핵심 API 흐름
-
-| 단계 | API | 역할 |
-| --- | --- | --- |
-| 고객군 추천 | `POST /decision/v1/promotions/{promotion_id}/segment-suggestions/recommend` | 행동·호텔·프로모션 근거로 후보 고객군 생성 |
-| 고객군 확정 분석 | `POST /decision/v1/promotions/{promotion_id}/analyses` | 확정 고객군과 벡터·근거 저장 |
-| 콘텐츠 생성 | `POST /decision/v1/promotions/{promotion_id}/generation` | 비동기 콘텐츠 생성 접수 |
-| 실행 생성 | `POST /decision/v1/promotions/{promotion_id}/runs` | Promotion Run과 Ad Experiment 생성 |
-| 고객 배정 | `POST /decision/v1/promotion-runs/{promotion_run_id}/segment-assignments/build` | 벡터 기반 배치 배정 |
-| 실험 평가 | `POST /decision/v1/ad-experiments/{ad_experiment_id}/evaluate` | 광고 실험 단위 성과 계산 |
-| 실행 평가 | `POST /decision/v1/promotion-runs/{promotion_run_id}/evaluate` | 프로모션 실행 전체 성과 집계 |
-| 다음 루프 | `POST /decision/v1/promotion-runs/{promotion_run_id}/next-loop` | 실패 고객군만 분석·생성·실험 재실행 |
-
-`/internal/*` 엔드포인트는 `X-Loop-Ad-Internal-Key`를 검증합니다. 사용자 요청 시점의 단순 조회 API와 실시간 segment-match API는 의도적으로 제공하지 않습니다.
-
-## 기술적 선택
-
-| 문제 | 선택 | 이유 |
-| --- | --- | --- |
-| 모델 호출이 광고 응답 시간을 늘릴 수 있음 | Decision write path와 Dashboard serving path 분리 | 서빙 경로를 DB 조회만으로 유지 |
-| 재시도 시 중복 실행이 생길 수 있음 | scope fingerprint와 DB unique constraint | 애플리케이션·DB 두 계층에서 멱등성 보장 |
-| 전체 고객과 모든 고객군의 전수 비교 비용 | 후보 검색 후 cosine reranking | 대규모 배치 비용을 줄이면서 임계값 판정 유지 |
-| 실험 배정이 실행마다 달라질 수 있음 | salt 기반 결정적 holdout | 재실행과 감사 시 같은 실험군 재현 |
-| 생성 작업이 외부 API 장애에 취약함 | DB lease·heartbeat·bounded retry | 프로세스 재시작 후에도 작업 상태 복구 |
-| 성공 고객군까지 반복하면 학습 비용이 낭비됨 | failed-only next loop | 이미 성과를 낸 고객군을 보존하고 실패 범위만 개선 |
-| 최종 데이터에 맞춘 사후 조정 위험 | sealed manifest와 artifact hash | 평가 입력·코드·모델의 변경 여부를 감사 가능하게 유지 |
-
-## 기술 스택
-
-- **API·런타임:** Python 3.11+, FastAPI, Uvicorn, Pydantic
-- **데이터:** Aurora PostgreSQL, ClickHouse, 64차원 행동 벡터
-- **생성·AI:** OpenAI API, Gemini API
-- **인프라:** Docker, AWS ECS, S3, GitHub Actions
-- **관측·품질:** structlog 기반 JSON 로그, Pytest, sealed offline evaluation
-
-## 프로젝트 구조
-
-```text
-app/
-├── analysis/            # 고객군 추천, 64차원 벡터, 근거 리포트
-├── generation/          # 비동기 콘텐츠·이미지 생성과 artifact 추적
-├── decision/            # 실행 생성, 배정, 평가, next-loop
-├── internal/            # 내부 배치 API
-├── uplift/              # uplift 학습·검증 계약
-├── main.py              # FastAPI 애플리케이션과 라우터 구성
-└── server.py            # PORT 기반 0.0.0.0 서버 진입점
-offline_evaluation/      # 봉인 평가와 외부 데이터셋 재검증
-tests/                   # 서비스·저장소·API·계약 테스트
-scripts/                 # 백필, 백테스트, 로컬 미리보기 도구
-```
-
-## 로컬 실행
-
-### 키 없이 데모 스택으로 실행
-
-Docker만 있으면 API 키 없이 run 생성 → 고객 배정 → 성과 평가를 실제 PostgreSQL·ClickHouse에서 실행해 볼 수 있습니다. 데이터는 모두 합성이고, 콘텐츠 생성과 next-loop는 포함하지 않습니다. 단계별 설명과 범위는 [로컬 데모 스택](docs/local-demo.md)에 있습니다.
+**지금.** Gate는 고정 스키마와 최신 스키마 각각에서 시나리오 27개를, 판정기 자체를 검사하는 제어 검사 54개와 함께 실행합니다. 서로 다른 DB 세션이 실제로 잠금을 기다리는 동시성 시나리오 4개가 포함됩니다. 이 fork에서는 `main` 대상 PR마다 실행됩니다.
 
 ```bash
-make demo-up
-make demo-seed
-make demo-walkthrough
+./scripts/run-contract-gate.sh   # Docker 필요. 약 40초
+```
+
+**fork에서 이어서 한 일.** PR #394는 run 생성 엔드포인트 하나만 고쳤습니다. 실험 4를 준비하면서 배정 빌드, run 평가, 실험 평가 엔드포인트 3개에 같은 구조가 남아 있는 것을 찾았습니다. commit이 실패하는 연결을 물려 보니 세 곳 모두 HTTP 200을 응답했습니다. 같은 방식으로 고쳤고, 트랜잭션을 받는 엔드포인트가 이 설정을 빠뜨리면 실패하는 테스트를 추가했습니다([PR #8](https://github.com/5giran/loop-ad_decision/pull/8)).
+
+**한계.** Gate가 보장하는 것은 고정한 스키마와 고정한 실행 환경에서의 동작입니다. 운영 환경의 FastAPI 버전이나 실제 장애 여부는 확인하지 않았습니다. Dashboard가 Gate의 출력을 소비하는 쪽 검증은 원본 저장소의 특정 revision 조합에서만 통과를 확인했고, 이 fork에서는 다시 실행하지 않았습니다. 자세한 기록은 [docs/run-contract-gate/](docs/run-contract-gate/README.md)에 있습니다.
+
+## 사례 2. 배치 하나가 서버 전체를 멈춘다
+
+**문제.** `app/decision/router.py`의 엔드포인트 5개는 `async def`인데, 그 안에서 DB를 기다리는 동기 서비스 코드를 직접 불렀습니다. 팀 프로젝트 때 제가 쓴 코드입니다. 서버는 uvicorn 프로세스 하나라서, 이 구조에서는 요청 하나가 DB를 기다리는 동안 이벤트 루프가 멈추고 다른 요청은 전부 기다립니다. 코드를 읽으면 그렇게 보였지만, 실제로 얼마나 멈추는지는 잰 적이 없었습니다.
+
+**잰 것.** 사용자 10만 명인 프로모션의 배정 배치(약 108초)를 돌리면서 `/health`를 초당 10번 불렀습니다. 기준은 측정 전에 정했습니다. 팀 인프라는 ALB 헬스체크를 기본 설정으로 `/health`에 걸어 두었으므로, 그 타임아웃인 5초를 넘기면 실패로 봤습니다.
+
+| 배치 중 `/health` (5회 중앙값) | 수정 전 | 수정 후 |
+| --- | ---: | ---: |
+| 최대 지연 | 105.1초 | 66.4ms |
+| p99 | 104.1초 | 14.3ms |
+| 5초를 넘긴 응답 | 실행마다 1,026~1,119건 | 0건 |
+
+수정 전에는 `/health`가 5초를 넘긴 구간이 102~112초 이어졌습니다. ALB 기본 설정(30초 간격, 2회 연속 실패)을 적용하면 하나뿐인 태스크가 unhealthy로 판정되는 길이입니다. 실제 ALB 뒤에서 관찰한 것은 아니고, 측정한 지연에 문서의 기본값을 적용한 계산입니다.
+
+**고친 것.** 서비스 호출을 `run_in_threadpool`로 넘겼습니다([PR #5](https://github.com/5giran/loop-ad_decision/pull/5)). 배치 자체는 빨라지지 않았습니다(108.7초 → 107.9초). 바뀐 것은 배치가 도는 동안 다른 요청이 처리된다는 점입니다.
+
+**이 수정이 만든 다음 질문.** 수정 전에는 이벤트 루프가 서비스 코드를 한 번에 하나씩 실행했으니, 한 프로세스 안에서는 요청끼리 DB에서 경합할 일이 없었습니다. 수정 후에는 실제로 동시에 실행됩니다. 그래서 같은 run 생성 요청을 10·50·200개씩 한꺼번에 보내 run이 하나만 만들어지는지 확인했습니다([PR #6](https://github.com/5giran/loop-ad_decision/pull/6)).
+
+- **수정 후 코드는 20회 모두 run 하나만 남겼습니다.** 요청 10개가 동시에 insert를 시도하면 9개가 지고, 진 요청은 먼저 만들어진 run을 돌려받습니다. 이 경로가 실제로 실행된 횟수를 API 로그에서 셌습니다.
+- **예상하지 못한 것: 수정 전 코드는 같은 요청 50개에 5회 모두 멈췄습니다.** 응답이 하나도 나가지 않았고, 프로세스를 다시 띄우기 전에는 풀리지 않았습니다. 멈춘 프로세스의 스레드 스택과 PostgreSQL 세션을 채취해 보니 이랬습니다. 요청 A가 insert를 마치고 commit을 작업 스레드에 넘기려는 사이에 이벤트 루프가 요청 B를 실행했고, B는 A의 커밋되지 않은 행을 기다리며 이벤트 루프를 붙잡았습니다. A는 이벤트 루프가 풀려야 commit할 수 있습니다. PostgreSQL에는 한 세션이 다른 세션을 기다리는 것으로만 보여서 교착으로 감지되지 않습니다. 실험 1의 수정이 이 정지도 함께 없앴습니다.
+- **남은 문제.** 요청 200개에서는 run은 하나였지만 매번 101개가 HTTP 500을 받았습니다. 500의 원인은 전부 PostgreSQL 연결 한도(`too many clients already`)였습니다.
+
+**연결 한도.** 이전 코드는 요청마다 PostgreSQL 연결을 새로 열었고, 여는 곳이 FastAPI 의존성이었습니다. 의존성은 연결을 연 뒤 워커 스레드를 돌려주고, 서비스 호출을 실행할 스레드를 다시 기다립니다. 스레드를 기다리는 요청도 이미 연결을 하나씩 쥐고 있어서, 연결 수가 스레드 수(40)가 아니라 들어와 있는 요청 수를 따라갔습니다.
+
+가상 사용자 10·50·100·200명이 run 생성 또는 평가 요청을 30초 동안 반복해 보내는 조건 8개를, 코드 변형 6개로 5회씩 쟀습니다([PR #7](https://github.com/5giran/loop-ad_decision/pull/7)). 아래는 가상 사용자 200명의 중앙값입니다.
+
+| 변형 | run 생성: 처리량 / 오류율 | 평가: 처리량 / 오류율 |
+| --- | ---: | ---: |
+| 이전 코드 | 54.0 req/s / 27.13% | 33.2 req/s / 44.33% |
+| 연결을 첫 쿼리에서 열기만 함 (풀 없음) | 51.1 req/s / 0% | 33.9 req/s / 0.79% |
+| 풀(10개)만 넣고 의존성에서 빌림 | 0.3 req/s / 82.76% | 0.3 req/s / 81.72% |
+| 풀(5개)에서, 첫 쿼리를 보낼 때 빌림 | 161.3 req/s / 0% | 53.5 req/s / 0% |
+
+- **풀만 넣으면 오히려 멈춥니다.** 세 번째 변형은 이 가설을 확인하려고 만든 것이고 병합하지 않았습니다. 풀이 비면 연결을 기다리는 요청이 워커 스레드를 붙잡고, 연결을 쥔 요청은 스레드를 얻지 못해 연결을 돌려주지 못합니다. 가상 사용자 100명부터 요청의 75~83%가 실패했습니다.
+- **연결을 늦게 여는 것만으로는 한도가 뒤로 밀릴 뿐입니다.** 두 번째 변형은 평가 200명에서 여전히 연결 한도에 닿았습니다.
+- **풀 크기는 5·10·20을 재서 5로 정했습니다.** 조건 8개 모두에서 5가 가장 빨랐습니다(차이 3~13%). 원인은 재지 않았습니다. API 컨테이너가 1 vCPU이고 프로세스가 하나라는 조건에서 나온 값입니다.
+
+실험 2에서 남았던 동시 200개 요청도 다시 보냈습니다. 이전 코드는 5회 모두 101개가 500을 받았고, 풀을 넣은 코드는 5회 모두 200개가 전부 200을 받았습니다.
+
+**풀을 넣으면서 제가 만든 문제.** 실험 4에서 실행 계획을 채취하려고 풀의 DB 세션을 전부 끊었다가 발견했습니다. PostgreSQL이 풀의 세션 5개를 한꺼번에 끊으면(재시작이나 failover에서 생기는 상황) 그다음 첫 요청이 10초를 기다린 뒤 503을 받았습니다. DB는 이미 연결을 받고 있었습니다. psycopg_pool은 연결을 하나 꺼내 확인하고, 죽어 있으면 0·1·2·4초 간격으로 다음 연결을 꺼냅니다. 죽은 세션 5개를 차례로 만나는 동안 풀 대기 한도 10초가 지나갔습니다. 확인이 한 번 실패하면 풀에 남은 연결을 그 자리에서 모두 점검하도록 고쳤습니다. 로컬 스택에서 요청이 없을 때 세션 5개를 끊고 run 생성 요청을 보내는 확인을 수정 전후로 5회씩 했습니다. 수정 전에는 5회 모두 첫 요청이 10.015초(중앙값) 뒤 503을 받았고, 수정 후에는 5회 모두 0.026초(중앙값)에 200을 받았습니다([PR #10](https://github.com/5giran/loop-ad_decision/pull/10)). PostgreSQL이 한동안 연결을 받지 못하는 실제 재시작 구간이나, 요청 처리 도중에 끊기는 경우는 확인하지 않았습니다.
+
+**한계.** 부하 도구, API, DB가 한 대의 머신에서 함께 돕니다. 가상 사용자 200명은 실제 트래픽의 추정이 아니라 연결 한도를 넘기려고 고른 값입니다. 풀 크기 5는 API 프로세스 하나에서 고른 값이라, 태스크를 여러 개 띄우면 연결 수는 태스크 수 × 5가 됩니다. 풀은 `app/decision`의 엔드포인트 5개만 씁니다.
+
+## 사례 3. 100만 명 배치 시간의 99%는 검증 조회 하나였다
+
+**배경.** 배정 배치는 프로모션 대상 사용자를 고객군별 실험군에 나눠 저장합니다. 팀 프로젝트 때 저는 이 배치가 큰 규모에서도 돌도록 두 번 고쳤습니다. 사용자별 조회를 묶음 조회로, 행별 insert를 `unnest` 한 문장으로 바꿨고([upstream PR #135](https://github.com/krafton-jungle-project-4team/loop-ad_decision/pull/135)), 1만 명 상한을 keyset pagination으로 없앴습니다([upstream PR #206](https://github.com/krafton-jungle-project-4team/loop-ad_decision/pull/206)). 두 PR에는 실제 DB에서 얼마나 걸리는지 잰 수치가 없습니다. #135의 본문에는 실제 DB에서의 소요 시간과 쿼리 수는 따로 확인해야 한다고 적었습니다. 그 뒤 배정은 run에 묶인 고객군 스냅샷을 읽는 경로로 바뀌었고([upstream PR #288](https://github.com/krafton-jungle-project-4team/loop-ad_decision/pull/288), 제 PR), fork에서 잰 것은 이 경로입니다.
+
+**잰 것.** 질문 세 개를 측정 전에 정했습니다. 배치 시간의 절반 이상을 쓰는 단계가 있는가, 메모리는 사용자 수에 비례해 늘어나는가, 트랜잭션 하나가 얼마나 오래 열려 있는가. API 코드는 그대로 두고 서버를 시작할 때 타이머를 덧씌워서, 사용자 10만·50만·100만 명의 배치를 5회씩 단계별로 쟀습니다. 타이머가 배치를 느리게 하는 정도는 10만 명에서 타이머 없는 실행과 비교했고 차이는 0.3% 이하였습니다.
+
+**예상과 달랐던 것.** 계획을 세울 때 코드를 읽고 꼽은 후보는 ClickHouse 읽기, 재정렬, insert였습니다. 실제로는 100만 명 배치 3.86시간의 99.1%를 run에 묶인 스냅샷을 검증하는 조회 문장 하나가 썼습니다. 제가 #288에서 쓴 문장이고, 배치 한 번에 세 번 실행됩니다. "예약이 없는 멤버가 한 명도 없다"를 `NOT EXISTS` 안의 `NOT EXISTS`로 썼는데, PostgreSQL은 이것을 Nested Loop Anti Join으로 실행했습니다. 플래너는 안쪽의 예약 행을 1행으로 추정했고 실제로는 멤버 수만큼 있었습니다. 그래서 비교 횟수가 멤버 수의 제곱으로 늘었습니다. 10만 명에서 문장을 한 번 실행할 때 약 11억 쌍을 비교했고, 배치 시간도 사용자 수의 제곱에 가깝게 늘었습니다(크기 사이의 지수 2.23, 2.07).
+
+**고친 것.** 문장을 다시 쓰는 방법 두 가지를 후보로 두고, 고르는 규칙을 측정 전에 적었습니다.
+
+1. 결과가 같아야 합니다. 이 문장이 거부해야 하는 여섯 가지 상태(멤버의 예약이 없음, 해제됨, 다른 분석·고객군·배분 계획·스냅샷의 예약)를 Run Contract Gate에 먼저 추가해 기존 문장에서 통과시켰습니다. 문장의 조건을 하나씩 지운 변이 여섯 개를 돌려, 변이마다 해당 시나리오만 실패하는 것도 확인했습니다.
+2. 후보마다 통계가 있는 상태와 없는 상태, 10만 명과 50만 명에서 실행 계획을 받습니다. 한 번이라도 수정 전 시간의 절반을 넘기면 버립니다.
+
+바깥 `NOT EXISTS`를 `count(*) = 0`으로 바꾼 후보는 통계가 있으면 더 빨랐지만, 통계가 없는 50만 명 실행에서 원래 계획으로 돌아가 1,334.9초가 걸렸습니다(수정 전 중앙값 1,083.0초). 이 후보는 버렸습니다. 멤버 집합에서 예약 집합을 `EXCEPT`로 빼는 후보는 네 조건 모두 2초 안에 끝났습니다. 이 형태에는 플래너가 방법을 골라야 하는 조인이 없습니다([PR #11](https://github.com/5giran/loop-ad_decision/pull/11)).
+
+| 사용자 | 배치 시간: 수정 전 → 후 (5회 중앙값) | 고친 문장 (배정 요청, 2회 실행) |
+| ---: | ---: | ---: |
+| 10만 | 90.89초 → 12.34초 | 53.47초 → 0.848초 |
+| 50만 | 3,311.4초 → 61.79초 | 2,168.2초 → 1.70초 |
+| 100만 | 13,910.2초(3.86시간) → 132.2초 | 9,167.4초 → 3.21초 |
+
+배치가 DB에 남긴 결과는 수정 전후가 같았습니다(행 수와, 누가 어느 고객군·실험군에 배정됐는지의 md5 지문). 수정을 `main`의 다른 변경과 합친 트리로도 크기마다 5회 더 실행했고, 100만 명 배치는 131.1초(중앙값)였으며 지문도 같았습니다.
+
+**고치지 않은 것.** 나머지 두 질문의 답은 그대로입니다.
+
+- 메모리는 사용자 수에 비례해 늘어납니다. 배정 대상 한 명에 약 1.66KB이고, 100만 명에서 RSS 최대값이 1,144MiB로 컨테이너 한도(2,048MiB)의 55.9%였습니다. 멤버를 페이지로 읽지만 전부 모은 뒤에 처리하기 때문입니다.
+- 요청 하나가 트랜잭션 하나입니다. 수정 후에도 100만 명의 배정 트랜잭션은 107.2초 동안 열려 있습니다. 페이지마다 commit하면 줄일 수 있지만, 배치가 중간에 실패했을 때 Dashboard가 읽는 데이터의 상태가 달라지므로 이번에는 바꾸지 않았습니다.
+
+**측정 중에 생긴 일.** 100만 명 실행 도중 노트북이 잠든 적이 있습니다. 메모리 표본이 11번, 합쳐서 5,952초 끊겨 있었습니다. 사전에 정한 무효 규칙에는 이런 경우가 없었습니다. 표본이 30초 넘게 끊긴 실행은 무효로 한다는 규칙을 추가했고, 값을 본 뒤에 정한 규칙이라는 점과 버린 값(14,301초), 규칙을 적용하지 않았을 때의 중앙값(13,991.9초)을 보고서에 적었습니다. 같은 규칙에 한 번 더 걸린 실행까지 두 번을 다시 쟀습니다.
+
+**한계.** 합성 데이터이고, 모든 실행은 seed 직후 `ANALYZE`를 한 상태에서 시작합니다. 운영 DB에서 run 생성 시점의 통계가 어떤 상태인지는 재지 않았습니다. 통계가 없는 상태는 후보마다 크기별로 한 번씩만 봤고, 그 상태에서 어느 계획이 나오는지는 실행마다 달랐습니다. 보고서는 [performance-tests/decision-api/…/assignment-batch-profile-v1/report.md](performance-tests/decision-api/evidence/experiments/assignment-batch-profile-v1/report.md)에 있습니다.
+
+## 사례 4. ANN 검색: 통과한 것과 통과하지 못한 것
+
+**문제.** 고객군과 가까운 사용자를 찾는 검색은 64차원 행동 벡터의 코사인 거리로 순위를 매깁니다. 전수 비교(Exact)는 사용자 100만 명에서 p95가 113ms였습니다. pgvector의 HNSW 인덱스는 더 빠르지만 근사 검색이라 일부 사용자를 놓칩니다.
+
+**기준을 먼저 정했습니다.** Recall@K와 그 Wilson 하한이 둘 다 0.95 이상, ANN p95가 Exact p95의 80% 이하, 실제로 HNSW 인덱스를 쓴 실행 계획, 디스크 spill과 OOM 없음. 캐시가 데워진 상태(300회)와 PostgreSQL을 재시작한 직후(30회, OS의 디스크 캐시는 비우지 않음)를 따로 쟀습니다.
+
+**통과한 것.** 상위 K명의 후보를 찾는 검색은 100만 명에서 후보 유형·K·HNSW 설정의 조합 네 개가 기준을 통과했습니다. 아래는 그중 대표 조합(`funnel_recovery`, K=500, `ef_search=200`)을 75만 명과 100만 명에서 확인한 결과입니다.
+
+| 사용자 수 | 캐시 상태 | Exact p95 | HNSW p95 | 배율 | 판정 |
+| ---: | --- | ---: | ---: | ---: | --- |
+| 75만 | 데워짐 | 81.15ms | 7.73ms | 10.50배 | 참고 |
+| 75만 | 재시작 직후 | 80.38ms | 95.03ms | 0.85배 | 실패 |
+| 100만 | 데워짐 | 113.20ms | 6.94ms | 16.31배 | 통과 |
+| 100만 | 재시작 직후 | 131.03ms | 28.13ms | 4.66배 | 통과 |
+
+두 크기 모두 Recall@500은 0.988, Wilson 하한은 0.9741이었습니다.
+
+**통과하지 못한 것.** 75만 명에서는 재시작 직후에 HNSW가 Exact보다 느렸습니다. 그래서 "75만 명부터 빠르다"가 아니라 "100만 명에서 처음으로 두 조건을 모두 통과했다"로 기록했습니다. 후보 검색이 아니라 고객군의 전체 멤버를 ANN으로 정하는 단계는 설정 46개를 시험했지만 사전 확인을 통과한 것이 없었습니다. 그래서 ANN을 고객군 멤버 판정에 도입하지 않았고, 서비스는 Exact 경로를 유지합니다.
+
+측정 도중 메모리(RSS) 측정에 결함이 있던 1차 데이터는 무효로 하고 결론에서 뺐습니다. 최종 데이터는 약 11시간 동안 잰 5,687개 셀입니다. 보고서는 [performance-tests/ann-search/](performance-tests/ann-search/evidence/experiments/ann-efficiency-recovery-v1/report.md)에 있습니다([upstream PR #401](https://github.com/krafton-jungle-project-4team/loop-ad_decision/pull/401)).
+
+## 구조
+
+```mermaid
+flowchart LR
+    Dashboard["Dashboard<br/>(운영자 화면, 광고 서빙)"]
+    subgraph API["Decision API (FastAPI, 이 저장소)"]
+        direction TB
+        Analysis["고객군 분석<br/>app/analysis"]
+        Generation["콘텐츠 생성<br/>app/generation"]
+        Run["실행 생성<br/>app/decision"]
+        Assignment["고객 배정<br/>app/decision"]
+        Evaluation["성과 평가<br/>app/decision"]
+        NextLoop["next-loop<br/>app/decision"]
+    end
+    PG[("PostgreSQL + pgvector<br/>배정·실험·콘텐츠")]
+    CH[("ClickHouse<br/>행동·노출·예약 이벤트")]
+
+    Dashboard -->|라이프사이클 요청| API
+    Analysis --> Generation --> Run --> Assignment --> Evaluation --> NextLoop
+    API --> PG
+    CH --> API
+    PG -->|조회만| Dashboard
+
+    classDef mine fill:#dbeafe,stroke:#1d4ed8,color:#111827;
+    class Run,Assignment,Evaluation,NextLoop mine;
+```
+
+파란색이 제 커밋이 대부분인 영역입니다. Decision API는 계산 결과를 DB에 쓰는 서비스이고, 광고가 노출되는 시점에는 호출되지 않습니다. Dashboard가 저장된 결과를 DB에서 읽습니다.
+
+## 직접 실행해 보기
+
+Docker만 있으면 됩니다. API 키는 필요 없습니다.
+
+```bash
+make demo-up            # PostgreSQL, ClickHouse, API를 띄운다
+make demo-seed          # 합성 프로모션과 사용자 2,000명을 넣는다
+make demo-walkthrough   # run 생성(2회, 멱등 확인) → 고객 배정 → 성과 평가
 make demo-down
 ```
 
-아래는 팀의 개발용 DB와 키를 직접 연결해 실행하는 방법입니다.
-
-### 사전 조건
-
-- Python 3.11 이상
-- 계약 스키마가 적용된 PostgreSQL과 ClickHouse
-- 콘텐츠 생성을 실행하려면 OpenAI·Gemini API 키와 S3 접근 권한
-
-이 서비스는 데이터 스키마를 소유하지 않습니다. 로컬 DB에는 별도의 Data Source Contract 스키마가 준비되어 있어야 합니다.
-
-### Python으로 실행
+콘텐츠 생성과 next-loop는 OpenAI·Gemini·S3가 필요해서 데모에 넣지 않았습니다. 데모가 확인하는 것과 합성 데이터의 범위는 [docs/local-demo.md](docs/local-demo.md)에 있습니다.
 
 ```bash
-python3.11 -m venv .venv
-source .venv/bin/activate
-pip install -e '.[dev]'
-
-cp .env.example .env
-# .env의 필수 연결 정보와 키를 로컬 값으로 교체합니다.
-
-python -m app.server
+pytest -q                          # 단위·API 테스트 2,003개
+./scripts/run-contract-gate.sh     # 실제 PostgreSQL 검증 (Docker)
+python performance-tests/decision-api/tools/validate_evidence.py   # 커밋된 실험 증거를 다시 계산해 대조
 ```
 
-정상적으로 기동되면 다음 요청이 HTTP 200을 반환합니다.
+## 팀의 일과 제 일
 
-```bash
-curl http://localhost:8080/health
-```
+원본 저장소의 fork 시점(`39b7237`)까지, 병합 커밋을 뺀 추가 줄 수를 git으로 센 값입니다.
 
-### Docker Compose로 실행
+| 경로 | 내용 | 제 커밋의 비율 |
+| --- | --- | ---: |
+| `app/decision` | 실행 생성, 고객 배정, 성과 평가, next-loop | 75% |
+| `app/internal` | 내부 배치 API | 61% |
+| `offline_evaluation` | 봉인 평가와 외부 데이터셋 검증 | 52% |
+| `app/analysis` | 고객군 추천, 행동 벡터 | 27% |
+| `app/generation` | 콘텐츠·이미지 생성 | 11% |
+| `app/uplift` | uplift 학습·검증 | 0% |
+| `tests/run_contract_gate`, `tools/run_contract_gate` | Run Contract Gate | 100% |
+| `performance-tests/ann-search` | ANN 검색 실험 | 100% |
 
-`compose.yml`은 호스트의 PostgreSQL·ClickHouse에 연결하고 API를 `localhost:8081`에 노출합니다.
+줄 수는 누가 어느 영역을 주로 썼는지만 보여 줍니다. 설계 결정을 누가 했는지는 보여 주지 않습니다. 계약 스키마(DDL), Dashboard, 인프라는 다른 저장소에 있고 제 작업이 아닙니다.
 
-```bash
-cp .env.example .env
-# .env를 로컬 환경에 맞게 수정합니다.
-docker compose up --build decision-api
-curl http://localhost:8081/health
-```
+fork 이후의 변경은 전부 이 저장소의 PR입니다. fork 이후의 커밋은 AI 코딩 도구(Claude Code)와 함께 작업했고, 커밋마다 `Co-Authored-By`로 표시돼 있습니다.
 
-## 테스트
-
-```bash
-pytest -q
-```
-
-주요 테스트 범위는 다음과 같습니다.
-
-- Promotion Run과 Ad Experiment 생성 및 멱등성
-- 64차원 벡터 검증, cosine matching, fallback
-- 안정적인 고객 배정과 randomized holdout 재현성
-- 유입률·예약 전환율·표본 부족 처리
-- 성공 고객군 제외와 failed-only next loop
-- 금지된 실시간 서빙 API와 공개 용어 경계
-- 생성 요청의 멱등성, lease, heartbeat, artifact 무결성
-
-## 검증 결과
-
-### 대규모 오프라인 검증
-
-Kaggle Expedia Hotel Recommendations의 전체 행동 로그를 ClickHouse에 적재하고, 과거 행동과 미래 예약을 시간 기준으로 분리해 고객군 선택 성능을 검증했습니다.
-
-| 항목 | 결과 |
-| --- | ---: |
-| 행동 로그 | 37,670,293건 |
-| 사용자 | 1,198,786명 |
-| 전체 기준률보다 높은 고객군 후보 | 90.70% |
-| 유효 후보를 찾은 시나리오 | 100% |
-| 후보 평균 예약 전환율 향상 | +7.63%p |
-
-사전에 정의한 고객군 선택 기준은 충족했습니다. 다만 예상 전환율의 평균 절대오차는 4.63%p로 목표 기준인 3.5%p 이하를 충족하지 못했습니다. 따라서 이 모델은 절대 전환율을 보장하는 용도가 아니라, 프로모션에 반응할 가능성이 높은 고객군의 우선순위를 정하는 용도로 사용합니다.
-
-<details>
-<summary>평가 방법과 전체 판정</summary>
-
-원본 데이터의 관찰 기간은 2013-01-07부터 2014-12-31까지입니다. 2013년 행동으로 학습 데이터를 만들고 2014년 데이터로 개발 검증을 수행했습니다. 최종 평가는 개발 목적지와 겹치지 않는 2014년 7~12월의 18개 목적지 시나리오를 먼저 봉인한 뒤 한 번 실행했습니다.
-
-| 지표 | 결과 | 사전 기준 | 판정 |
-| --- | ---: | ---: | --- |
-| 전체 기준률보다 높은 후보 비율 | 90.70% | 60% 이상 | 통과 |
-| 유효 후보를 찾은 시나리오 | 100% | 70% 이상 | 통과 |
-| 모든 후보가 기준률을 넘은 시나리오 | 80% | 50% 이상 | 통과 |
-| 후보 평균 향상 | +7.63%p | 0%p 이상 | 통과 |
-| 최저 후보 평균 향상 | +4.95%p | 0%p 이상 | 통과 |
-| 예상 전환율 편향 | +0.71%p | 절댓값 1.5%p 이하 | 통과 |
-| 예상 전환율 평균 절대오차 | 4.63%p | 3.5%p 이하 | 미달 |
-| Brier skill score | 0.0063 | 0 초과 | 통과 |
-
-고객군 선별과 우선순위화에는 유효한 결과를 확인했지만, 절대 전환율을 정밀하게 예측하는 용도로는 사전 기준을 충족하지 못했습니다.
-
-</details>
-
-<details>
-<summary>재현성 및 외부 데이터셋 검증</summary>
-
-평가 결과가 최종 데이터에 맞춰 사후 조정되지 않도록 원본 데이터, 실행 코드, 평가 manifest와 모델을 해시로 고정했습니다.
-
-- 사용자 추가 표본 추출: 없음 (`user_sample_modulo=1`)
-- 원본 fingerprint: `6e779cce23d70b54e9733784688f2a9224803b76d0eb98e6c02cd7af15ba5f75`
-- manifest: `0b02550d60ee50ba54eb25aba6f1fb83cf654df11f2bb0047553b9e8063fc692`
-- 실행 코드: `8f798ab1f40fa9322970a4365a73515ddae391c0`
-- 모델 SHA-256: `30312e413c5520e28aa0c2c08c89350224df9cf8a7e2cf22c3b88aad9cee6aab`
-- 최종 평가 이후 기준·모델 재조정: 없음
-
-Expedia 전체 원본으로 학습한 모델을 고정한 뒤 외부 데이터셋에서도 고객군 농축 여부를 검증했습니다.
-
-| 데이터셋 | 판정 | 관측 시나리오 | 후보 평균 향상 |
-| --- | --- | ---: | ---: |
-| Airbnb | 통과 | 1 | +1.04%p |
-| Booking.com | 통과 | 3 | +8.73%p |
-| Synerise | 판단 유보 | 2 | +3.29%p |
-
-외부 데이터셋마다 결과 정의가 다르므로 Expedia의 예약 전환율 오차와 직접 비교하지 않습니다. 외부 검증은 후보 고객군의 농축 여부를 확인하는 보조 근거이며, 숙박 예약 전환율 모델의 일반화를 최종 증명하지는 않습니다.
-
-과거의 결정적 1% 사용자 표본 실행은 전체 원본 평가로 간주하지 않고 감사 기록으로만 보존합니다.
-
-</details>
-
-## 운영 경계
-
-- 계약 용어로 이 서비스는 `lifecycle write API`이며 `Decision hot path`가 아닙니다.
-- 서버는 `PORT`를 읽고 `0.0.0.0:${PORT}`에 바인딩합니다.
-- `/health`는 정상 상태에서 HTTP 200을 반환합니다.
-- 필수 환경 변수가 없거나 잘못되면 트래픽을 받기 전에 실패합니다.
-- `/internal/*`는 `X-Loop-Ad-Internal-Key`를 검증합니다.
-- 비밀값과 인증 정보는 로그에 남기지 않습니다.
-- 데이터베이스 스키마와 광고 서빙용 view는 Data Source Contract가 소유합니다.
-- Dashboard는 배정·콘텐츠·실험 결과를 DB에서 직접 읽으며 Decision을 동기 호출하지 않습니다.
-
-Decision does not provide active_ad_serving_assignments. 해당 광고 서빙 view는 Data Source Contract가 소유하고 Dashboard가 읽습니다.
-
-초기 `B6 next-loop`는 실제 분석·생성 adapter 연결을 `follow-up integration PR`로 분리했지만, 현재 `dev` 구현은 실패 고객군의 분석·생성·실행 연결을 서비스 내부에서 수행합니다.
-
-Promotion Run 응답 계약은 [`docs/contracts/decision-promotion-run-response.v1.json`](docs/contracts/decision-promotion-run-response.v1.json), uplift 학습 구조는 [`docs/uplift_modeling_architecture.md`](docs/uplift_modeling_architecture.md)에서 확인할 수 있습니다.
+| PR | 종류 | 내용 |
+| --- | --- | --- |
+| [#1](https://github.com/5giran/loop-ad_decision/pull/1) | fork 설정 | fork에서는 팀 AWS 배포 워크플로를 건너뛰게 하고, `*.md` 전체를 무시하던 `.gitignore`를 정리 |
+| [#2](https://github.com/5giran/loop-ad_decision/pull/2) | CI | PR과 `main`에서 pytest(Python 3.11·3.12)와 ruff 실행 |
+| [#3](https://github.com/5giran/loop-ad_decision/pull/3) | Gate 재검증 | 병합 이후의 `main`에서 Run Contract Gate를 다시 실행해 기록 |
+| [#4](https://github.com/5giran/loop-ad_decision/pull/4) | 로컬 데모 | API 키 없이 run 생성 → 배정 → 평가를 실행하는 Docker 스택과 CI smoke |
+| [#5](https://github.com/5giran/loop-ad_decision/pull/5) | 실험 1 | 서비스 호출을 이벤트 루프 밖으로 옮김. 부하 실험 하네스 추가 |
+| [#6](https://github.com/5giran/loop-ad_decision/pull/6) | 실험 2 | 같은 run 생성 요청이 동시에 올 때 run 하나로 수렴하는지 검증 |
+| [#7](https://github.com/5giran/loop-ad_decision/pull/7) | 실험 3 | 커넥션 풀 도입, 연결을 첫 쿼리에서 빌리게 변경, 트랜잭션 처리 코드를 한 곳으로 정리 |
+| [#8](https://github.com/5giran/loop-ad_decision/pull/8) | 수정 | 쓰기 엔드포인트 3개도 성공 응답 전에 commit하게 변경 |
+| [#9](https://github.com/5giran/loop-ad_decision/pull/9) | 리팩터링 | 3,000줄이 넘던 `app/decision/repositories.py`를 패키지로 분리(로직 변경 없음) |
+| [#10](https://github.com/5giran/loop-ad_decision/pull/10) | 수정 | DB 세션이 전부 끊긴 뒤 첫 요청이 10초 뒤 503을 받던 풀 복구 문제 수정 |
+| [#11](https://github.com/5giran/loop-ad_decision/pull/11) | 실험 4 | 배정 배치를 단계별로 프로파일링하고, 시간의 99%를 쓰던 검증 조회 문장을 `EXCEPT`로 다시 씀. Gate 시나리오 6개 추가 |
+| [#12](https://github.com/5giran/loop-ad_decision/pull/12) | 문서 | 이 README |
