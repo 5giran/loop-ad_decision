@@ -628,6 +628,7 @@ latest lane은 fixed와 같은 Contract SHA를 가리켰다. 따라서 이번 �
 | 변이 점검 (바꾼 문장) | `10fad6e`의 식에 같은 6개 변이를 각각 Gate로 실행. 6개 모두 exit 1, 예상한 RCG-13 case만 실패, 다른 case 실패 0 (아래 표와 같음) |
 | 병합 대상 tree | commit `e6670f4`(`10fad6e`에 fork main `d9c0801`을 병합하고 분석 도구 수정과 실험 증거를 더한 것), `candidate_dirty=false`; exit 0, `status=PASS`, 42초; fixed 27개 9.429초, latest 27개 9.296초, controls 54개 9.380초 |
 | 정리 | 통과한 네 실행 모두 `cleanup_ok=true`; 마지막 실행 뒤 `org.loopad.run-contract-gate` label이 붙은 container와 volume 0개 |
+| fork CI | PR #11 run `51772778475`(head `eee4ff4`) `Fixed contract (required)` success; required·latest-warning artifact 2개 업로드 확인. 이 행을 더한 commit의 CI는 PR #11에 있다 |
 | 미실행 | Dashboard consumer(RCC) 재검증, 운영 pool·부하·배포 smoke |
 
 변이 점검은 Gate가 "통과했다"는 사실만으로는 새 case가 그 식을 실제로 검사하는지 알 수 없어서 했다. 변이마다 식의 한 부분을 항상 참이 되게 바꾸고 Gate를 실행해, 실패한 case 목록을 예상과 비교했다.
