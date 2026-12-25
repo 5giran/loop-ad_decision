@@ -1141,6 +1141,20 @@ def test_the_evidence_holds_the_tables_and_a_summary_that_names_them(tmp_path: P
     assert len(_csv(output / "runs.csv")) == 20
 
 
+def test_the_limitations_describe_only_the_diagnoses_that_were_run(tmp_path: Path):
+    plans = tmp_path / "plans.txt"
+    plans.write_text("# before\n")
+
+    neither, _ = _evidence(tmp_path / "neither")
+    functions, _ = _evidence(tmp_path / "functions", diagnosis=DIAGNOSIS)
+    planned, _ = _evidence(tmp_path / "planned", plans={"before-analyzed": plans})
+
+    def about(summary: dict) -> list[str]:
+        return [word for word in ("function-time", "plan") if any(f"{word} diagnos" in line for line in summary["limitations"])]
+
+    assert (about(neither), about(functions), about(planned)) == ([], ["function-time"], ["plan"])
+
+
 def test_plan_diagnoses_are_copied_into_the_evidence_under_their_names(tmp_path: Path):
     before, after = tmp_path / "a" / "plans.txt", tmp_path / "b" / "plans.txt"
     for path, text in ((before, "# before\n"), (after, "# after\n")):

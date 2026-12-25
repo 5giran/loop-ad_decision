@@ -53,8 +53,16 @@ LIMITATIONS = [
     "The data is synthetic: users are spread evenly over three segments and every targeted user is assigned.",
     "Stage times come from timers attached to the API from outside; what they cost is measured at one size only.",
     "Memory is the process's resident set size, sampled every 0.05 s: it overstates what Python objects use and short peaks can be missed.",
-    "The function-time diagnosis is a single batch with track_functions on; it is used to choose a fix rule, not as a measurement.",
 ]
+# A diagnosis is described only when one was run for the evidence being written.
+FUNCTION_DIAGNOSIS_LIMITATION = (
+    "The function-time diagnosis is a single batch with track_functions on; "
+    "it is used to choose a fix rule, not as a measurement."
+)
+PLAN_DIAGNOSIS_LIMITATION = (
+    "Each plan diagnosis is a single batch with auto_explain on; "
+    "it shows how PostgreSQL executed a statement and is not a measurement."
+)
 MEASUREMENT_CODE = [
     "compose.demo.yml",
     "scripts/demo/seed.py",
@@ -1184,7 +1192,11 @@ def write_evidence(
             }
             for run in invalid
         ],
-        "limitations": LIMITATIONS,
+        "limitations": [
+            *LIMITATIONS,
+            *([FUNCTION_DIAGNOSIS_LIMITATION] if diagnosis is not None else []),
+            *([PLAN_DIAGNOSIS_LIMITATION] if plan_diagnoses else []),
+        ],
         "harnessCommit": harness_commit,
         "measurementCode": code,
         "derivedEvidence": [evidence.derived_record(path, directory=output) for path in derived],
