@@ -30,7 +30,9 @@
 
 **찾은 것.** 처음 실행한 시나리오 두 개 중 하나(RCG-07)에서 결함이 재현됐습니다. run과 고객군의 연결을 일부러 빠뜨리면 PostgreSQL의 지연 제약이 commit을 거절해야 합니다. DB는 실제로 거절했고 행도 남지 않았습니다. 그런데 클라이언트는 HTTP 200을 받았습니다. ASGI 수준에서 기록한 순서는 `응답 시작(200)` → `응답 본문 완료` → `CheckViolation`이었습니다.
 
-원인은 FastAPI가 `yield`를 쓰는 의존성의 정리 단계를 응답을 보낸 뒤에 실행한다는 점입니다. commit이 그 정리 단계에 있었습니다.
+원인은 FastAPI가 `yield`를 쓰는 의존성의 정리 단계를 응답을 보낸 뒤에 실행한다는 점입니다. commit이 그 정리 단계에 있었습니다. 팀 프로젝트 때 제가 쓴 코드입니다.
+
+**고르지 않은 방법.** 검토한 대안과 고르지 않은 이유는 Gate를 만들 때 개발 계획 문서에 적어 두었습니다([개발 계획 5절](docs/run-contract-gate/implementation-plan.md#5-대안과-선택-이유)). fake 테스트를 더 쓰는 방법은 실제 SQL, 제약, 트랜잭션 경계를 확인하지 못합니다. 계약 저장소의 SQL 검사만 다시 돌리는 방법은 애플리케이션의 재시도와 응답까지는 보지 못합니다. 외부 서비스와 Dashboard까지 한 번에 묶는 E2E는 첫 단계의 비용이 커서 뒤로 미뤘습니다. 최신 스키마를 필수 기준으로 삼으면 무관한 외부 변경이 판정을 흔들기 때문에, 고정 스키마는 필수로, 최신 스키마는 경고로 나눴습니다.
 
 **고친 것.** run 생성 엔드포인트의 의존성을 `scope="function"`으로 바꿔 응답 전에 commit하게 했습니다([upstream PR #394](https://github.com/krafton-jungle-project-4team/loop-ad_decision/pull/394)). 수정 뒤 같은 시나리오는 HTTP 500과 전체 rollback으로 끝납니다. Gate 구현과 섞이지 않도록 서비스 수정을 별도 PR로 먼저 병합했습니다.
 
@@ -205,6 +207,8 @@ python performance-tests/decision-api/tools/validate_evidence.py   # 커밋된 �
 
 줄 수는 누가 어느 영역을 주로 썼는지만 보여 줍니다. 설계 결정을 누가 했는지는 보여 주지 않습니다. 계약 스키마(DDL), Dashboard, 인프라는 다른 저장소에 있고 제 작업이 아닙니다.
 
+`app/decision`은 팀원과 함께 작업한 모듈입니다. 그 안에서 제가 쓴 부분은 전적으로 제 책임입니다. 사례 1~3의 중심에 있는 결함 세 가지는 git blame으로 확인하면 제가 쓴 코드에 있었습니다. 응답 뒤에 commit하던 트랜잭션 의존성(사례 1), 동기 서비스를 직접 부르던 `async def` 엔드포인트(사례 2), 배치 시간의 99%를 쓰던 검증 조회 문장(사례 3)입니다.
+
 fork 이후의 변경은 전부 이 저장소의 PR입니다. fork 이후의 커밋은 AI 코딩 도구(Claude Code)와 함께 작업했고, 커밋마다 `Co-Authored-By`로 표시돼 있습니다.
 
 | PR | 종류 | 내용 |
@@ -221,3 +225,4 @@ fork 이후의 변경은 전부 이 저장소의 PR입니다. fork 이후의 커
 | [#10](https://github.com/5giran/loop-ad_decision/pull/10) | 수정 | DB 세션이 전부 끊긴 뒤 첫 요청이 10초 뒤 503을 받던 풀 복구 문제 수정 |
 | [#11](https://github.com/5giran/loop-ad_decision/pull/11) | 실험 4 | 배정 배치를 단계별로 프로파일링하고, 시간의 99%를 쓰던 검증 조회 문장을 `EXCEPT`로 다시 씀. Gate 시나리오 6개 추가 |
 | [#12](https://github.com/5giran/loop-ad_decision/pull/12) | 문서 | 이 README |
+| [#13](https://github.com/5giran/loop-ad_decision/pull/13) | 문서 | 사례 1에 고르지 않은 대안을, 이 절에 `app/decision`에서의 책임 범위를 보탬 |
