@@ -225,3 +225,4 @@ fork 이후의 변경은 전부 이 저장소의 PR입니다. fork 이후의 커
 | [#10](https://github.com/5giran/loop-ad_decision/pull/10) | 수정 | DB 세션이 전부 끊긴 뒤 첫 요청이 10초 뒤 503을 받던 풀 복구 문제 수정 |
 | [#11](https://github.com/5giran/loop-ad_decision/pull/11) | 실험 4 | 배정 배치를 단계별로 프로파일링하고, 시간의 99%를 쓰던 검증 조회 문장을 `EXCEPT`로 다시 씀. Gate 시나리오 6개 추가 |
 | [#12](https://github.com/5giran/loop-ad_decision/pull/12) | 문서 | 이 README |
+| [#13](https://github.com/5giran/loop-ad_decision/pull/13) | 문서 | 사례 1에 고르지 않은 대안을, 이 절에 `app/decision`에서의 책임 범위를 보탬 |
