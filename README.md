@@ -3,11 +3,12 @@
 [![CI](https://github.com/5giran/loop-ad_decision/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/5giran/loop-ad_decision/actions/workflows/ci.yml)
 [![Run Contract Gate](https://github.com/5giran/loop-ad_decision/actions/workflows/run-contract-gate.yml/badge.svg?branch=main)](https://github.com/5giran/loop-ad_decision/actions/workflows/run-contract-gate.yml)
 
-숙박 프로모션의 고객군 분석, 콘텐츠 생성, 실험 배정, 성과 평가를 처리하는 FastAPI 서비스입니다. 크래프톤 정글 팀 프로젝트 [krafton-jungle-project-4team/loop-ad_decision](https://github.com/krafton-jungle-project-4team/loop-ad_decision)의 fork이고, 원본은 팀원 5명이 2026-06-25부터 10-05까지 만들었습니다. 서비스 자체의 설명은 [docs/service-overview.md](docs/service-overview.md)에 있습니다.
+숙박 프로모션의 고객군 분석, 콘텐츠 생성, 실험 배정, 성과 평가를 처리하는 FastAPI 서비스입니다. 크래프톤 정글 팀 프로젝트 [krafton-jungle-project-4team/loop-ad_decision](https://github.com/krafton-jungle-project-4team/loop-ad_decision)의 fork이고, 원본은 팀원 5명이 2026-06-25부터 07-25까지 함께 만들었습니다. 서비스 자체의 설명은 [docs/service-overview.md](docs/service-overview.md)에 있습니다.
 
-이 README는 그중 **제가 한 일**을 다룹니다. 두 시기로 나뉩니다.
+이 README는 그중 **제가 한 일**을 다룹니다. 세 시기로 나뉩니다.
 
-- **팀 프로젝트 기간.** 실행 생성·고객 배정·성과 평가·next-loop API가 있는 `app/decision`에 추가된 코드의 75%가 제 커밋입니다. 원본 저장소에 병합된 제 PR은 52개입니다.
+- **팀 프로젝트 기간.** 실행 생성·고객 배정·성과 평가·next-loop API가 있는 `app/decision`에 추가된 코드의 75%가 제 커밋입니다. 이 기간에 원본 저장소에 병합된 제 PR은 41개입니다.
+- **팀 개발이 끝난 뒤.** 원본 저장소에서 혼자 작업을 이어 갔습니다. Run Contract Gate를 만들어 제 코드의 결함을 찾아 고쳤고(사례 1), ANN 검색 실험을 했습니다(사례 4). 병합된 PR은 11개입니다.
 - **fork 이후.** 제가 만든 API가 부하를 받을 때 어떻게 동작하는지 로컬에서 재현했고, 측정으로 확인된 문제만 고쳤습니다. 모든 변경은 이 저장소의 [병합된 PR](https://github.com/5giran/loop-ad_decision/pulls?q=is%3Apr+is%3Amerged)로 남아 있습니다.
 
 ## 한눈에 보기
@@ -147,7 +148,7 @@ python performance-tests/decision-api/tools/validate_evidence.py   # 커밋된 �
 
 ## 팀의 일과 제 일
 
-원본 저장소의 fork 시점(`39b7237`)까지, 병합 커밋을 뺀 추가 줄 수를 git으로 센 값입니다.
+원본 저장소의 fork 시점(`39b7237`)까지, 병합 커밋을 뺀 추가 줄 수를 git으로 센 값입니다. Run Contract Gate와 ANN 검색 실험의 두 행은 팀 개발이 끝난 뒤 혼자 만든 것입니다.
 
 | 경로 | 내용 | 제 커밋의 비율 |
 | --- | --- | ---: |
